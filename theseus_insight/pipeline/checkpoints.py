@@ -18,7 +18,9 @@ import shutil
 import json
 import tempfile
 from pathlib import Path
+from uuid import UUID
 from ..observability import fingerprint
+from .checkpoint_files import check_checkpoint_files, current_file_watch
 
 import pandas as pd
 
@@ -36,9 +38,11 @@ class CheckpointAdapter:
         self.verbose = verbose
         self.checkpoint_manager = None
         self.job_id = None
+        self.file_watch = current_file_watch(checkpoint_dir)
 
     async def init_db_job(self, config: dict) -> None:
         """Initialize the checkpoint manager and create the DB job."""
+        check_checkpoint_files()
         directory = Path(self.checkpoint_dir)
         directory.mkdir(parents=True, exist_ok=True)
         manifest = directory / 'manifest.json'
@@ -59,7 +63,6 @@ class CheckpointAdapter:
             pool = await get_connection_pool()
             self.checkpoint_manager = CheckpointManager(pool)
             if previous and previous.get('job_id'):
-                from uuid import UUID
                 self.job_id = UUID(previous['job_id'])
                 async with pool.acquire() as conn:
                     if not await conn.fetchval('SELECT id FROM processing_jobs WHERE id=$1', self.job_id):
@@ -73,6 +76,7 @@ class CheckpointAdapter:
 
     async def save_async(self, stage: str, data: any) -> None:
         """Save a checkpoint using the database checkpoint manager."""
+        check_checkpoint_files()
         if self.checkpoint_manager and self.job_id:
             checkpoint_data = data
             if isinstance(data, pd.DataFrame):
@@ -93,6 +97,7 @@ class CheckpointAdapter:
 
     def save(self, stage: str, data: any) -> None:
         """Save a file-based checkpoint for the given pipeline stage."""
+        check_checkpoint_files()
         os.makedirs(self.checkpoint_dir, exist_ok=True)
         checkpoint_path = os.path.join(self.checkpoint_dir, f"{stage}_checkpoint.pkl")
         checkpoint_data = {
@@ -101,6 +106,8 @@ class CheckpointAdapter:
             'stage': stage
         }
         self._atomic_write(Path(checkpoint_path), pickle.dumps(checkpoint_data))
+        if self.file_watch is not None:
+            self.file_watch.required = True
         if self.verbose and not self.use_database_checkpoints:
             print(f"Saved file checkpoint for stage: {stage}")
 
@@ -112,6 +119,7 @@ class CheckpointAdapter:
                 stream.write(data)
                 stream.flush()
                 os.fsync(stream.fileno())
+            check_checkpoint_files()
             os.replace(temporary, path)
         finally:
             if os.path.exists(temporary):
@@ -119,6 +127,7 @@ class CheckpointAdapter:
 
     async def load_async(self, stage: str) -> any:
         """Load a checkpoint using the database checkpoint manager."""
+        check_checkpoint_files()
         if self.checkpoint_manager and self.job_id:
             checkpoint = await self.checkpoint_manager.get_latest_checkpoint(self.job_id, stage)
             if checkpoint:
@@ -135,6 +144,7 @@ class CheckpointAdapter:
 
     def load(self, stage: str) -> any:
         """Load a file-based checkpoint for the given pipeline stage."""
+        check_checkpoint_files()
         checkpoint_path = os.path.join(self.checkpoint_dir, f"{stage}_checkpoint.pkl")
         if os.path.exists(checkpoint_path):
             try:
@@ -153,6 +163,7 @@ class CheckpointAdapter:
 
     async def cleanup_async(self) -> None:
         """Mark job as completed and clean up file checkpoints."""
+        check_checkpoint_files()
         if self.checkpoint_manager and self.job_id:
             await self.checkpoint_manager.complete_job(self.job_id)
             if self.verbose:
@@ -161,6 +172,9 @@ class CheckpointAdapter:
 
     def cleanup(self) -> None:
         """Remove all checkpoint files after successful completion."""
+        check_checkpoint_files()
+        if self.file_watch is not None:
+            self.file_watch.required = False
         if os.path.exists(self.checkpoint_dir):
             try:
                 shutil.rmtree(self.checkpoint_dir)
@@ -172,5 +186,6 @@ class CheckpointAdapter:
 
     async def fail_job(self, error: str) -> None:
         """Mark the DB job failed (no-op when DB checkpoints are off)."""
+        check_checkpoint_files()
         if self.checkpoint_manager and self.job_id:
             await self.checkpoint_manager.fail_job(self.job_id, error)

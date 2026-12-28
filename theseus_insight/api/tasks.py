@@ -75,6 +75,7 @@ class TaskManager:
 
     async def _worker(self, queue):
         from ..data_access.runtime import DispatchRepository, record_event
+        from ..pipeline.checkpoint_files import CheckpointFilesRemoved, watch_checkpoint_files
         logger = logging.getLogger(__name__)
         while not self._stopping:
             try:
@@ -85,6 +86,7 @@ class TaskManager:
                     claim = DispatchRepository.claim(task_id, self.owner)
                     dispatch = await asyncio.to_thread(claim.__enter__)
                     abandoned = False
+                    finish_dispatch = True
                     try:
                         if not dispatch:
                             continue
@@ -106,7 +108,13 @@ class TaskManager:
                             if dispatch['attempts'] > 1 and dispatch['handler'] not in {'newsletter', 'custom_newsletter', 'profile_newsletter', 'bulk_embed', 'profile_aware_ingest', 'star-map'}:
                                 raise RuntimeError('Interrupted operation needs explicit review before retry')
                             await record_async(task_id, 'dispatch', 'started', details={'attempt': dispatch['attempts'], 'owner': self.owner})
-                            await handler(task_id)
+                            with watch_checkpoint_files(task_id, dispatch["handler"], required=dispatch["requires_checkpoint"]):
+                                await handler(task_id)
+                        except CheckpointFilesRemoved as exc:
+                            # cancel_owned closes the dispatch atomically. On storage failure leave
+                            # the lease recoverable so the next claim can recheck the missing files.
+                            finish_dispatch = False
+                            await asyncio.to_thread(DispatchRepository.cancel_owned, task_id, self.owner, str(exc))
                         except asyncio.CancelledError:
                             # Cancelling an async handler does not stop its blocking
                             # worker thread. Retain the lock until process exit so
@@ -123,7 +131,7 @@ class TaskManager:
                             heartbeat.cancel()
                             await asyncio.gather(heartbeat, return_exceptions=True)
                             await record_async(task_id, 'dispatch', 'finished', duration_ms=(time.monotonic()-started)*1000)
-                            if not abandoned:
+                            if not abandoned and finish_dispatch:
                                 await asyncio.to_thread(DispatchRepository.finish, task_id, self.owner)
                     finally:
                         if not abandoned:

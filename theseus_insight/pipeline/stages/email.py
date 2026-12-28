@@ -50,6 +50,8 @@ async def run(
             urls_and_titles_bulleted
         )
         from ...data_access.runtime import DeliveryRepository
+        from ..checkpoint_files import check_checkpoint_files
+        check_checkpoint_files()
         delivery_key = hashlib.sha256(f"newsletter:{ti.task_id}".encode()).hexdigest()
         if not await asyncio.to_thread(DeliveryRepository.begin, delivery_key, ti.task_id):
             return newsletter_content, sections_data

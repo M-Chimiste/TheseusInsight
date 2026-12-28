@@ -156,7 +156,13 @@ class CheckpointManager:
         """
         async with self.get_connection() as conn:
             result = await conn.fetchrow(
-                "SELECT * FROM get_latest_checkpoint($1, $2)",
+                """
+                SELECT checkpoint_type, checkpoint_data, item_count, created_at
+                FROM processing_checkpoints
+                WHERE job_id = $1 AND (CAST($2 AS text) IS NULL OR checkpoint_type = $2)
+                ORDER BY created_at DESC, id DESC
+                LIMIT 1
+                """,
                 job_id,
                 checkpoint_type
             )
@@ -306,13 +312,14 @@ class CheckpointManager:
             Job ID if found, None otherwise
         """
         async with self.get_connection() as conn:
-            # Look for failed or cancelled jobs with matching config
+            # Automatic lookup must never revive a canceled job.
             row = await conn.fetchrow(
                 """
-                SELECT id FROM processing_jobs
+                SELECT id FROM processing_jobs j
                 WHERE job_type = $1
                   AND configuration = $2
-                  AND status IN ('failed', 'cancelled')
+                  AND status = 'failed'
+                  AND EXISTS (SELECT 1 FROM processing_checkpoints c WHERE c.job_id = j.id)
                   AND created_at > CURRENT_TIMESTAMP - INTERVAL '7 days'
                 ORDER BY created_at DESC
                 LIMIT 1

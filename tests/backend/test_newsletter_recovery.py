@@ -62,3 +62,24 @@ async def test_checkpoint_configuration_must_match(tmp_path):
     await CheckpointAdapter(str(tmp_path)).init_db_job({'model': 'old'})
     with pytest.raises(ValueError, match='configuration changed'):
         await CheckpointAdapter(str(tmp_path)).init_db_job({'model': 'new'})
+
+
+async def test_database_checkpoint_returns_its_stage():
+    import os
+    import asyncpg
+    from theseus_insight.data_processing.checkpoint_manager import CheckpointManager
+
+    async with asyncpg.create_pool(os.environ["DATABASE_URL"], min_size=1, max_size=1) as pool:
+        manager = CheckpointManager(pool)
+        job_id = await manager.create_job("newsletter_generation", {})
+        try:
+            await manager.save_checkpoint(job_id, "papers_ranked", {"count": 2}, item_count=2)
+            await manager.save_checkpoint(job_id, "newsletter_sections", {"count": 1}, item_count=1)
+            ranked = await manager.get_latest_checkpoint(job_id, "papers_ranked")
+            assert ranked["checkpoint_type"] == "papers_ranked"
+            assert ranked["checkpoint_data"] == {"count": 2}
+            assert ranked["item_count"] == 2
+            assert (await manager.get_latest_checkpoint(job_id))["checkpoint_type"] == "newsletter_sections"
+            assert await manager.get_latest_checkpoint(job_id, "missing") is None
+        finally:
+            await pool.execute("DELETE FROM processing_jobs WHERE id=$1", job_id)

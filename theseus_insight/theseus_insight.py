@@ -21,6 +21,7 @@ import uuid
 from theseus_insight.communication import GmailCommunication, construct_email_body, upload_video
 from theseus_insight.data_processing import ArxivDataProcessor, Paper, Newsletter, Podcast
 from theseus_insight.pipeline.checkpoints import CheckpointAdapter
+from theseus_insight.pipeline.checkpoint_files import check_checkpoint_files, monitor_progress
 from theseus_insight.pipeline.model_loading import load_inference_model
 from theseus_insight.pipeline import embedding_pipeline, profile_scoring, profiles_pipeline, ranking
 from theseus_insight.pipeline.stages import download as download_stage
@@ -405,6 +406,7 @@ class TheseusInsight:
 
     def _log_error(self, status_code: int, error: Exception):
         """Helper to log errors to the database and optionally send an email."""
+        check_checkpoint_files()
         import traceback
         error_msg = f"{type(error).__name__}: {str(error)}"
         
@@ -566,6 +568,7 @@ class TheseusInsight:
             progress_callback: Callable[[str, float, str], None]|None = None
            ):
         """Synchronous wrapper for the async run method."""
+        progress_callback = monitor_progress(progress_callback)
         if progress_callback:
             self.progress_callback = progress_callback
         return asyncio.run(self.run_async(start_from, progress_callback))
@@ -705,8 +708,8 @@ class TheseusInsight:
 
     def run_profiles_pipeline(self, progress_callback: Callable[[str, float, str], None]|None = None):
         """Delegates to pipeline/profiles_pipeline.py (B9)."""
-        return profiles_pipeline.run(self, progress_callback)
+        return profiles_pipeline.run(self, monitor_progress(progress_callback))
 
     def run_embedding_only_pipeline(self, progress_callback: Callable[[str, float, str], None]|None = None):
         """Delegates to pipeline/embedding_pipeline.py (B9)."""
-        return embedding_pipeline.run(self, progress_callback)
+        return embedding_pipeline.run(self, monitor_progress(progress_callback))

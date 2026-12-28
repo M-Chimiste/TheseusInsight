@@ -27,6 +27,7 @@ import markdown2
 import requests
 from google.oauth2.credentials import Credentials
 from ..data_access import SettingsRepository
+from ..pipeline.checkpoint_files import check_checkpoint_files
 
 
 SMTP_GMAIL_HOST = os.getenv("SMTP_GMAIL_HOST", "smtp.gmail.com")
@@ -414,6 +415,7 @@ class GmailCommunication:
         """
         Send an email.
         """
+        check_checkpoint_files()
         sender_address = self.sender_address
         message = self.email_message
 
@@ -442,6 +444,7 @@ class GmailCommunication:
         Args:
             error_msg (str): The error message to send
         """
+        check_checkpoint_files()
         try:
             print(f"Attempting to send error notification to {self.sender_address}")
             

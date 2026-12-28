@@ -230,6 +230,8 @@ class ProfileStarMapRepository:
     @staticmethod
     def _fetch_profile_papers_with_embeddings(profile_id: int, *, limit: int) -> List[Dict[str, Any]]:
         """Fetch the most recent profile-scored papers that have embeddings."""
+        from .settings import SettingsRepository
+        model_name = SettingsRepository.get_orchestration_config().get('embedding_model', {}).get('model_name')
         with get_cursor() as cur:
             cur.execute(
                 """
@@ -240,10 +242,11 @@ class ProfileStarMapRepository:
                 JOIN paper_profile_scores pps
                     ON pps.paper_id = p.id AND pps.profile_id = %s
                 WHERE p.embedding IS NOT NULL
+                  AND (%s::text IS NULL OR p.embedding_model = %s)
                 ORDER BY p.date DESC NULLS LAST, p.id DESC
                 LIMIT %s
                 """,
-                (profile_id, limit),
+                (profile_id, model_name, model_name, limit),
             )
             return cur.fetchall() or []
 
@@ -441,4 +444,3 @@ class ProfileStarMapRepository:
             "total_points": len(points),
             "message": f"Computed star map for {len(points)} papers in {num_groups} constellations",
         }
-

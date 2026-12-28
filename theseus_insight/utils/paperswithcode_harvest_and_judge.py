@@ -32,7 +32,7 @@ sys.path.insert(0, str(PROJECT_ROOT))
 from theseus_insight.data_access import PaperRepository, SettingsRepository
 from theseus_insight.data_model.papers import Paper
 from theseus_insight.data_processing.paperswithcode import PapersWithCode
-from theseus_insight.inference import SentenceTransformerInference
+from theseus_insight.inference import SentenceTransformerInference, create_embedding_model, embed_query, embed_document, embed_documents
 from LLMFactory import LLMModelFactory
 from LLMFactory.providers import (
     OllamaInference, OpenAIInference, AnthropicInference, GeminiInference,
@@ -312,7 +312,7 @@ def embed_papers(
 
     if verbose:
         print(f"🎯 Embedding research interests...")
-    research_emb = embedding_model.invoke(research_interests)
+    research_emb = embed_query(embedding_model, research_interests)
     
     if verbose:
         print(f"📄 Embedding {len(new_df)} paper abstracts...")
@@ -327,8 +327,8 @@ def embed_papers(
         embeddings = []
         sims = []
         with tqdm(abstracts, desc="Embedding abstracts", disable=not verbose) as pbar:
-            for abstract in pbar:
-                emb = embedding_model.invoke(abstract)
+            for abstract_index, abstract in enumerate(pbar):
+                emb = embed_document(embedding_model, abstract, new_df['title'].iloc[abstract_index])
                 embeddings.append(emb)
                 sim = cosine_similarity(emb, research_emb)
                 sims.append(sim)
@@ -352,8 +352,8 @@ def embed_papers(
             #     print(f"🔄 Embedding chunk {chunk_start//chunk_size + 1}/{(len(abstracts) + chunk_size - 1)//chunk_size}: {len(chunk_abstracts)} papers")
             
             # Use SentenceTransformer's efficient built-in batching within chunk
-            chunk_embeddings = embedding_model.invoke(
-                chunk_abstracts, 
+            chunk_embeddings = embed_documents(
+                embedding_model, chunk_abstracts, titles=new_df['title'].iloc[chunk_start:chunk_end].tolist(),
                 batch_size=batch_size,
                 show_progress_bar=verbose and len(abstracts) <= chunk_size
             )
@@ -739,11 +739,7 @@ def harvest_and_judge(
 
     if verbose:
         print(f"🧠 Loading embedding model: {embedding_cfg['model_name']} on {device}")
-    embedding_model = SentenceTransformerInference(
-        embedding_cfg["model_name"],
-        remote_code=embedding_cfg.get("trust_remote_code", True),
-        device=device,
-    )
+    embedding_model = create_embedding_model(embedding_cfg)
     
     judge_model = load_inference_model(judge_cfg, verbose)
 

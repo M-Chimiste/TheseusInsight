@@ -1,6 +1,7 @@
 """Task handler(s) extracted from TaskManager (refactor B6): run_mindmap_expand_task, run_mindmap_pdf_parse_task."""
 from __future__ import annotations
 
+from theseus_insight.inference import create_embedding_model, embed_document
 from typing import TYPE_CHECKING, Dict, Optional, List
 import asyncio
 import json
@@ -305,23 +306,13 @@ async def run_pdf_parse(task_manager: "TaskManager", task_id: str):
 
         # Import PDF processing utilities
         from ...pdf.processing import MarkitdownDocProcessor
-        from LLMFactory import LLMModelFactory
 
         # Get embedding model configuration with proper fallback hierarchy: DB -> config file -> defaults
         orchestration_config = get_orchestration_config()
         embedding_config = orchestration_config.get("embedding_model", {})
 
         # Create embedding model
-        # Normalize model_type: handle both "sentence-transformers" and "sentence-transformer"
-        embedding_model_type = embedding_config.get("model_type", "sentence-transformer")
-        if embedding_model_type == "sentence-transformers":
-            embedding_model_type = "sentence-transformer"
-
-        embedding_model = LLMModelFactory.create_model(
-            model_type=embedding_model_type,
-            model_name=embedding_config.get("model_name", "Alibaba-NLP/gte-large-en-v1.5"),
-            **{k: v for k, v in embedding_config.items() if k not in ["model_type", "model_name"]}
-        )
+        embedding_model = create_embedding_model(embedding_config)
 
         # Initialize PDF processor
         pdf_processor = MarkitdownDocProcessor()
@@ -364,14 +355,14 @@ async def run_pdf_parse(task_manager: "TaskManager", task_id: str):
                         continue
 
                     # Generate embedding for the full text
-                    embedding = embedding_model.invoke(text_content, to_list=True)
+                    embedding = embed_document(embedding_model, text_content, to_list=True)
 
                     # Store in database
                     PaperFulltextRepository.insert(
                         paper_id=int(paper_id),
                         content=text_content,
                         embedding=embedding,
-                        embedding_model=embedding_config.get("model_name", "unknown")
+                        embedding_model=embedding_model.model_name
                     )
 
                     parsed_papers.append(paper_id)

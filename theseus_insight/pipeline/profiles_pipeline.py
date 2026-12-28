@@ -1,4 +1,5 @@
 """Profile-aware paper ingestion pipeline (lifted verbatim from TheseusInsight, B9)."""
+from theseus_insight.inference import embed_query, embed_documents
 from typing import Callable, Optional
 
 import pandas as pd
@@ -215,7 +216,7 @@ without applying LLM judge filtering. Papers can be scored later per profile."""
                              desc="Embedding batches", disable=not ti.verbose):
                     batch_df = new_df.iloc[i:i+batch_size]
                     abstracts = list(batch_df['abstract'])
-                    batch_embeddings = ti.embedding_model.invoke(abstracts)
+                    batch_embeddings = embed_documents(ti.embedding_model, abstracts, titles=batch_df['title'].tolist())
                     all_embeddings.extend(batch_embeddings)
 
                     processed_count += len(batch_df)
@@ -314,7 +315,7 @@ without applying LLM judge filtering. Papers can be scored later per profile."""
 
             # Calculate cosine similarity with research interests
             if ti.research_interests and ti.research_interests.strip():
-                research_embedding = ti.embedding_model.invoke(ti.research_interests)
+                research_embedding = embed_query(ti.embedding_model, ti.research_interests)
                 if hasattr(research_embedding, 'tolist'):
                     research_embedding = research_embedding.tolist()
 

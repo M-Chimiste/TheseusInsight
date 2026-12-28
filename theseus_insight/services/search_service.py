@@ -27,9 +27,9 @@ def bounded_search(fn):
 
 @lru_cache(maxsize=2)
 def _model(config_json):
-    from ..inference import SentenceTransformerInference
+    from ..inference import create_embedding_model
     config = json.loads(config_json)
-    return SentenceTransformerInference(config['model_name'], remote_code=config.get('trust_remote_code', False))
+    return create_embedding_model(config)
 
 
 def embedding_model(config):

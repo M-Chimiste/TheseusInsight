@@ -1,4 +1,5 @@
 """Stage 2: Embed papers + cosine-similarity filter (extracted from run_async, B9)."""
+from theseus_insight.inference import embed_query, embed_document
 from typing import Callable, Optional, Tuple
 
 import pandas as pd
@@ -110,10 +111,10 @@ async def run(
                         abstracts = list(new_papers_df['abstract'])
                         abstract_embeddings = []
                         cosine_similarities = []
-                        reserch_embedding = ti.embedding_model.invoke(ti.research_interests)
+                        reserch_embedding = embed_query(ti.embedding_model, ti.research_interests)
 
-                        for abstract in tqdm(abstracts, disable=not ti.verbose, desc="Embedding abstracts"):
-                            abstract_embedding = ti.embedding_model.invoke(abstract, show_progress_bar=False)
+                        for title, abstract in tqdm(zip(new_papers_df['title'], abstracts), disable=not ti.verbose, desc="Embedding abstracts"):
+                            abstract_embedding = embed_document(ti.embedding_model, abstract, title, show_progress_bar=False)
                             sim = cosine_similarity(abstract_embedding, reserch_embedding)
                             cosine_similarities.append(sim)
                             abstract_embeddings.append(abstract_embedding)
@@ -211,10 +212,10 @@ async def run(
                     abstracts = list(data_df['abstract'])
                     abstract_embeddings = []
                     cosine_similarities = []
-                    reserch_embedding = ti.embedding_model.invoke(ti.research_interests)
+                    reserch_embedding = embed_query(ti.embedding_model, ti.research_interests)
 
-                    for abstract in tqdm(abstracts, disable=not ti.verbose, desc="Embedding abstracts"):
-                        abstract_embedding = ti.embedding_model.invoke(abstract, show_progress_bar=False)
+                    for title, abstract in tqdm(zip(data_df['title'], abstracts), disable=not ti.verbose, desc="Embedding abstracts"):
+                        abstract_embedding = embed_document(ti.embedding_model, abstract, title, show_progress_bar=False)
                         sim = cosine_similarity(abstract_embedding, reserch_embedding)
                         cosine_similarities.append(sim)
                         abstract_embeddings.append(abstract_embedding)

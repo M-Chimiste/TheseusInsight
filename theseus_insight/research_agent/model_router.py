@@ -485,49 +485,8 @@ def get_embedding_model(config: Dict[str, Any]) -> InferenceModel:
     Returns:
         Configured embedding model instance
     """
-    try:
-        embedding_config = config.get("embedding_model", {})
-        
-        # Default to sentence-transformers if no config
-        if not embedding_config:
-            embedding_config = {
-                "model_type": "sentence-transformer",
-                "model_name": "Alibaba-NLP/gte-large-en-v1.5"
-            }
-        
-        model_type = embedding_config.get("model_type", "sentence-transformer").lower()
-        
-        # Handle both singular and plural forms for backwards compatibility
-        if model_type == "sentence-transformers":
-            model_type = "sentence-transformer"
-        
-        model_name = embedding_config.get("model_name", "Alibaba-NLP/gte-large-en-v1.5")
-        
-        logger.info(f"Creating embedding model: {model_type} - {model_name}")
-        
-        # Prepare model kwargs
-        model_kwargs = {"model_name": model_name}
-        
-        # Add type-specific parameters
-        if model_type == "sentence-transformer":
-            # Handle both trust_remote_code and remote_code for compatibility
-            if "trust_remote_code" in embedding_config:
-                model_kwargs["remote_code"] = embedding_config["trust_remote_code"]
-            elif "remote_code" in embedding_config:
-                model_kwargs["remote_code"] = embedding_config["remote_code"]
-            if "device" in embedding_config:
-                model_kwargs["device"] = embedding_config["device"]
-        elif model_type == "ollama-embed":
-            if "url" in embedding_config:
-                model_kwargs["url"] = embedding_config["url"]
-        
-        # Create model using the factory
-        return LLMModelFactory.create_model(model_type, **model_kwargs)
-            
-    except Exception as e:
-        logger.error(f"Error creating embedding model: {str(e)}")
-        # DO NOT provide hardcoded fallback - let the error propagate
-        raise ValueError(f"Failed to create embedding model: {str(e)}. Please check your embedding model configuration in Settings.")
+    from ..inference.embeddings import create_embedding_model, DEFAULT_EMBEDDING_CONFIG
+    return create_embedding_model(config.get("embedding_model") or DEFAULT_EMBEDDING_CONFIG)
 
 
 def validate_model_config(config: Dict[str, Any]) -> bool:
@@ -597,6 +556,7 @@ def get_available_models() -> Dict[str, list]:
         ],
         "sentence-transformer": [
             "Alibaba-NLP/gte-large-en-v1.5",
+            "google/embeddinggemma-2",
             "sentence-transformers/all-MiniLM-L6-v2",
             "sentence-transformers/all-mpnet-base-v2",
             "BAAI/bge-large-en-v1.5"
@@ -663,7 +623,7 @@ def create_default_dual_mode_config() -> Dict[str, Any]:
         },
         "embedding_model": {
             "model_type": "sentence-transformer",
-            "model_name": "Alibaba-NLP/gte-large-en-v1.5",
+            "model_name": "Alibaba-NLP/gte-modernbert-base",
             "trust_remote_code": True
         }
     } 

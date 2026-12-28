@@ -1,5 +1,6 @@
 """Profile paper retrieval/scoring + the no-papers handler
 (lifted verbatim from TheseusInsight, B9)."""
+from theseus_insight.inference import embed_document
 import datetime
 from typing import Callable, List, Optional
 
@@ -259,7 +260,7 @@ def get_and_score_profile_papers(
                         embedding = row.get('abstract_embedding')
                         if embedding is None:
                             # Generate embedding if not present
-                            embedding = ti.embedding_model.invoke(row['abstract'])
+                            embedding = embed_document(ti.embedding_model, row['abstract'], row.get('title'))
 
                         if hasattr(embedding, 'tolist'):
                             embedding = embedding.tolist()

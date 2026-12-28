@@ -548,12 +548,12 @@ class PaperRepository:
             return int(row['count']) if row and 'count' in row else 0
 
     @staticmethod
-    def update_embedding(paper_id: int, embedding: List[float]):
+    def update_embedding(paper_id: int, embedding: List[float], *, embedding_model: str | None = None):
         emb_literal = to_pgvector(embedding)
         with get_cursor() as cur:
             cur.execute(
-                "UPDATE papers SET embedding = %s WHERE id = %s",
-                (emb_literal, paper_id),
+                "UPDATE papers SET embedding = %s::vector, embedding_model = COALESCE(%s, embedding_model) WHERE id = %s",
+                (emb_literal, embedding_model, paper_id),
             )
 
     @staticmethod
@@ -648,10 +648,11 @@ class PaperRepository:
 
     @staticmethod
     def semantic_search(query_text: str, embedding_model, *, embedding_model_name: str | None = None, limit: int = 10, similarity_threshold: float = 0.7):
-        query_embedding = embedding_model.invoke(query_text)
+        from ..inference.embeddings import embed_query
+        query_embedding = embed_query(embedding_model, query_text)
         if hasattr(query_embedding, "tolist"):
             query_embedding = query_embedding.tolist()
-        return PaperRepository.find_similar(query_embedding, embedding_model_name=embedding_model_name, limit=limit, similarity_threshold=similarity_threshold)
+        return PaperRepository.find_similar(query_embedding, embedding_model_name=embedding_model_name or getattr(embedding_model, 'model_name', None), limit=limit, similarity_threshold=similarity_threshold)
 
     @staticmethod
     def hybrid_search(
@@ -680,7 +681,9 @@ class PaperRepository:
             raise ValueError("Search weights must be nonnegative and sum to one")
         # Fixed candidate windows keep page counts stable across pagination.
         candidate_limit = max(100, min(int(os.getenv("SEARCH_CANDIDATES", "500")), 5000))
-        query_embedding = embedding_model.invoke(query_text) if semantic_weight else None
+        from ..inference.embeddings import embed_query
+        query_embedding = embed_query(embedding_model, query_text) if semantic_weight else None
+        embedding_model_name = embedding_model_name or getattr(embedding_model, 'model_name', None)
         emb_literal = to_pgvector(query_embedding)
         filters = []
         params = {"embedding": emb_literal, "query": query_text, "limit": candidate_limit,
@@ -846,7 +849,7 @@ class PaperRepository:
         # Get seed paper embedding
         with get_cursor() as cur:
             cur.execute(
-                "SELECT embedding FROM papers WHERE id = %s AND embedding IS NOT NULL", 
+                "SELECT embedding, embedding_model FROM papers WHERE id = %s AND embedding IS NOT NULL",
                 (seed_paper_id,)
             )
             seed_row = cur.fetchone()
@@ -866,10 +869,11 @@ class PaperRepository:
                 INNER JOIN paper_profile_scores pps ON p.id = pps.paper_id
                 WHERE p.id != %s 
                   AND p.embedding IS NOT NULL 
+                  AND p.embedding_model = %s
                   AND (1 - (p.embedding <=> %s)::float) >= %s
                   AND pps.profile_id = ANY(%s)
             """
-            params = [seed_embedding, seed_paper_id, seed_embedding, similarity_threshold, profile_ids]
+            params = [seed_embedding, seed_paper_id, seed_row['embedding_model'], seed_embedding, similarity_threshold, profile_ids]
             
             if min_profile_score is not None:
                 query += " AND pps.score >= %s"
@@ -884,11 +888,12 @@ class PaperRepository:
                 FROM papers 
                 WHERE id != %s 
                   AND embedding IS NOT NULL 
+                  AND embedding_model = %s
                   AND (1 - (embedding <=> %s)::float) >= %s
                 ORDER BY similarity_score DESC 
                 LIMIT %s
             """
-            params = [seed_embedding, seed_paper_id, seed_embedding, similarity_threshold, k]
+            params = [seed_embedding, seed_paper_id, seed_row['embedding_model'], seed_embedding, similarity_threshold, k]
         
         with get_cursor() as cur:
             cur.execute(query, params)
@@ -956,9 +961,9 @@ class PaperRepository:
         return PaperRepository.get_by_id(paper_id)
 
     @staticmethod
-    def update_paper_embedding(paper_id: int, embedding: List[float]) -> None:
+    def update_paper_embedding(paper_id: int, embedding: List[float], *, embedding_model: str | None = None) -> None:
         """Legacy method name - use update_embedding() instead."""
-        return PaperRepository.update_embedding(paper_id, embedding)
+        return PaperRepository.update_embedding(paper_id, embedding, embedding_model=embedding_model)
 
     @staticmethod
     def get_paper_keywords(paper_id: int) -> List[str] | None:

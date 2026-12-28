@@ -1,4 +1,5 @@
 """Embedding-only bulk pipeline (lifted verbatim from TheseusInsight, B9)."""
+from theseus_insight.inference import embed_documents
 from typing import Callable, Optional
 
 import pandas as pd
@@ -215,7 +216,7 @@ data preparation where scoring will be done later."""
                         abstracts = batch['abstract'].tolist()
 
                         # Embed batch
-                        embeddings = ti.embedding_model.invoke(abstracts)
+                        embeddings = embed_documents(ti.embedding_model, abstracts, titles=batch['title'].tolist())
 
                         # Store embeddings with paper data
                         for j, (idx, row) in enumerate(batch.iterrows()):

@@ -1,3 +1,4 @@
+from theseus_insight.inference import embed_document
 from ...services.search_service import bounded_search, embedding_model as get_search_model
 from fastapi import APIRouter, HTTPException, Query, BackgroundTasks
 from typing import Optional, List
@@ -557,7 +558,6 @@ def semantic_similarity_search(request: SimilaritySearchRequest):
             raise HTTPException(status_code=500, detail="Embedding model config not found")
         
         # Initialize the embedding model
-        from ...inference import SentenceTransformerInference
         embedding_model = get_search_model(embedding_model_config)
         
         # Perform similarity search
@@ -638,7 +638,6 @@ def hybrid_search_papers(request: HybridSearchRequest):
             raise HTTPException(status_code=500, detail="Embedding model config not found")
         
         # Initialize the embedding model
-        from ...inference import SentenceTransformerInference
         embedding_model = get_search_model(embedding_model_config) if request.semantic_weight else None
         
         # Perform hybrid search
@@ -773,18 +772,17 @@ async def update_paper_embedding(paper_id: int):
             raise HTTPException(status_code=500, detail="Embedding model config not found")
         
         # Initialize the embedding model
-        from ...inference import SentenceTransformerInference
         embedding_model = get_search_model(embedding_model_config)
         
         # Generate embedding for the paper's abstract
-        embedding = embedding_model.invoke(paper['abstract'])
+        embedding = embed_document(embedding_model, paper['abstract'], paper.get('title'))
         if hasattr(embedding, 'tolist'):
             embedding = embedding.tolist()
         elif not isinstance(embedding, list):
             embedding = list(embedding)
         
         # Update the paper with the new embedding
-        PaperRepository.update_embedding(paper_id, embedding)
+        PaperRepository.update_embedding(paper_id, embedding, embedding_model=embedding_model_config["model_name"])
         
         return {"message": "Embedding updated successfully", "updated": True}
         

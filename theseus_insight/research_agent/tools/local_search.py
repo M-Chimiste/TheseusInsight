@@ -1,3 +1,4 @@
+from theseus_insight.inference import embed_document
 import json
 import os
 import tempfile
@@ -256,18 +257,18 @@ class LocalSearchTool(BaseSearchTool):
         """Get papers that don't have embeddings computed."""
         return PaperRepository.without_embeddings()
     
-    def compute_and_cache_embedding(self, paper_id: int, text: str) -> None:
+    def compute_and_cache_embedding(self, paper_id: int, text: str, title: str | None = None) -> None:
         """Compute and cache embedding for a paper."""
         try:
             # Generate embedding
-            embedding = self.embedding_model.invoke(text, normalize=True)
+            embedding = embed_document(self.embedding_model, text, title, normalize=True)
             
             # Convert to list if needed
             if hasattr(embedding, 'tolist'):
                 embedding = embedding.tolist()
             
             # Update in database
-            PaperRepository.update_paper_embedding(paper_id, embedding)
+            PaperRepository.update_paper_embedding(paper_id, embedding, embedding_model=self.embedding_model.model_name)
             
         except Exception as e:
             print(f"Warning: Failed to compute embedding for paper {paper_id}: {e}")
@@ -282,10 +283,10 @@ class LocalSearchTool(BaseSearchTool):
         print(f"Computing embeddings for {len(papers_without_embeddings)} papers...")
         
         for paper in papers_without_embeddings:
-            # Use abstract for embedding if no full text available
-            text_to_embed = paper.get('text') or paper.get('abstract', '')
+            # Paper vectors use the abstract. Full text has its own vector.
+            text_to_embed = paper.get('abstract', '')
             if text_to_embed:
-                self.compute_and_cache_embedding(paper['id'], text_to_embed)
+                self.compute_and_cache_embedding(paper['id'], text_to_embed, paper.get('title'))
     
     def _ensure_recent_embeddings(self) -> None:
         """Ensure embeddings are computed for papers without them (limited batch)."""
@@ -296,9 +297,9 @@ class LocalSearchTool(BaseSearchTool):
         if batch_size > 0:
             print(f"Computing embeddings for {batch_size} papers...")
             for paper in papers_without_embeddings[:batch_size]:
-                text_to_embed = paper.get('text') or paper.get('abstract', '')
+                text_to_embed = paper.get('abstract', '')
                 if text_to_embed:
-                    self.compute_and_cache_embedding(paper['id'], text_to_embed)
+                    self.compute_and_cache_embedding(paper['id'], text_to_embed, paper.get('title'))
     
     def search_local_only(
         self, 
@@ -524,4 +525,4 @@ class LocalSearchTool(BaseSearchTool):
                 "pdf_processor_available": self.pdf_processor is not None
             }
         except Exception as e:
-            return {"error": f"Failed to get search stats: {str(e)}"} 
+            return {"error": f"Failed to get search stats: {str(e)}"}

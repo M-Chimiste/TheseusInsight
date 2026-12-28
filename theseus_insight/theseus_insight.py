@@ -39,7 +39,7 @@ from theseus_insight.data_access import (
     PodcastRepository, SettingsRepository
 )
 from theseus_insight.db import get_connection_pool
-from theseus_insight.inference import SentenceTransformerInference
+from theseus_insight.inference import create_embedding_model
 from theseus_insight.prompt import (
     NEWSLETTER_SYSTEM_PROMPT,
     RESEARCH_INTERESTS_SYSTEM_PROMPT,
@@ -294,10 +294,7 @@ class TheseusInsight:
 
         # 1) Embedding model
         self.embedding_model_name = self.orchestration_config['embedding_model']['model_name']
-        self.embedding_model = SentenceTransformerInference(
-            self.embedding_model_name, 
-            remote_code=self.orchestration_config['embedding_model']['trust_remote_code']
-        )
+        self.embedding_model = create_embedding_model(self.orchestration_config['embedding_model'])
         
         # 2) Load specialized LLMs
         self.judge_model_config = self.orchestration_config['judge_model']

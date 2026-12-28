@@ -1,10 +1,32 @@
 # Theseus Insight Project Status
 
-## Last Updated: September 7, 2026
+## Last Updated: December 28, 2026
 
 ---
 
 ## Recent Changes
+
+### Astra integration review (2026-12-28)
+
+**Implemented**
+
+- Migration 017 leaves the optional HNSW index to an explicit concurrent maintenance command. Existing indexes survive an upgrade. See [index maintenance](../docs/reliability.md#optional-vector-search-index-maintenance).
+- Newsletter emails now show numbered narrative entries with one paper link. The edition artifact retains the evidence. Both generated and fallback introductions suppress citation markers. The dashboard and newsletter page recognize current and legacy task types after a reload.
+- Recovery reads the checkpoint type and payload from the same database row. Workers check task-owned files before resuming interrupted file-backed work and before delivering mail. Removing the last stage file stops the task at its next check. Operators can inspect or retire an orphaned newsletter with `python -m scripts.stop_stale_newsletter`.
+- New installations keep the existing model presets. [EmbeddingGemma 2](../docs/reliability.md#optional-embeddinggemma-2) is optional. Its isolated runtime supports separate query and document prompts without changing the PDF stack. Model selection does not convert an existing library.
+- Streaming backfills now commit each chunk before fetching the next set of pending rows. Resume checks the saved embedding settings. Search and lazy writes use the active model name.
+
+**Next**
+
+Validate the default and optional Gemma container builds on a Docker host. Evaluate retrieval on a representative library before recommending a new default embedding model. Test newsletter presentation with a saved draft before live delivery.
+
+**Debug log**
+
+- The original queue-age check rejected even unstarted tasks without file checkpoints. Restricted the four-hour cutoff to newsletters. PostgreSQL tests cover slow queues, star-map recovery, missing checkpoints, task-lock ownership, and explicit shutdown of a selected orphaned run.
+- A combined pytest run initially failed to collect two modules named `test_newsletter_quality.py`. Enabling importlib mode fixed collection. All 144 Python tests passed with a disposable PostgreSQL 18 database and pgvector 0.8.5.
+- `make check` passed, including 17 frontend tests, the production build, OpenAPI and TypeScript drift checks, the lint baseline, evaluation smoke test, and lock verification. The build reported a large bundle warning. The lint check reported 291 existing diagnostics and no new ones.
+- An offline CPU test used the cached Gemma weights to embed one query and two documents. The outputs were unit-length 768-dimensional vectors. The related document scored 0.666 and the unrelated document 0.465. This checks integration only. Closing the worker over stdin let it release its resources cleanly.
+- The standalone Compose CLI validated both the application and test configurations. The Docker daemon was unavailable, so container builds and runtime behavior remain unverified.
 
 ### Newsletter documentation refresh (2026-09-07)
 
@@ -22,10 +44,6 @@ Updated paper titles to “1. Title”, “2. Title”, etc., and applied identi
 
 Removed the visible “Paper P1”, “Paper P2”, etc. labels above paper titles in shared newsletter assembly. Updated the current five-paper HTML/Markdown draft and retained the prior layout. Citation labels, named anchors, and grouped source notes remain intact. Verified title-only headers, reference targets, all 19 newsletter unit tests, and diff whitespace checks. No email was sent for this layout change. Next: use the updated layout in subsequent previews and sends.
 
-### Corrected personal email test v2 (2026-09-07)
-
-At the user's explicit request, sent the corrected HTML draft to christian.j.merrill@gmail.com only, with no CC, BCC, group recipients, or extra sender copy. Subject: Theseus Insight — corrected draft test v2. SMTP accepted the message; the receipt and exact HTML hash are recorded in data/evaluation/five-paper-local/personal-email-test-v2-receipt.json. Includes fixed character escaping, named anchors, and the new full-issue prose summary. Next: user verifies inbox rendering and reference jumps.
-
 ### Email rendering and issue-summary corrections (2026-09-07)
 
 **Implemented:** Fixed literal apostrophe entities caused by Markdown-escaping the hash in HTML entities; text now escapes Markdown before HTML and leaves quotes intact in text nodes. Added `name` alongside `id` for email citation/return targets, plus visible paper-specific labels (P1·E1) for clients without local-anchor support. Replaced bullet preambles with validated, connected prose summaries covering every included paper; the extractive fallback now covers all papers too. Summary prompts preserve measurement provenance and avoid unsupported cross-paper claims.
@@ -35,10 +53,6 @@ At the user's explicit request, sent the corrected HTML draft to christian.j.mer
 **Final checks:** All 28 unit tests pass. The regenerated five-paper draft has 77 references resolving to unique named targets, readable apostrophes, and a locally reviewed 165-word preamble covering all papers. Previous email-test files are preserved under newsletter-before-email-fixes.*; no correction email was sent.
 
 **Next:** Verify named jumps in the user's actual email client; mobile Gmail may still ignore internal anchors. Standalone HTML and paper-specific labels provide navigation alternatives without hosting or publishing private content.
-
-### Personal newsletter email test (2026-09-07)
-
-Sent the current five-paper draft, including the source appendix and linked citations, to the user's explicitly requested personal address only. SMTP accepted the message; no CC, BCC, group recipients, or additional sender copy were included. Used the existing repository credentials without exposing or changing them. A local receipt records recipient, subject, message ID, HTML hash, and server acceptance in data/evaluation/five-paper-local/personal-email-test-receipt.json. Next: user checks actual inbox rendering and anchor navigation in their email client.
 
 ### Newsletter layout and source appendix (2026-09-07)
 
@@ -145,30 +159,6 @@ Sent the current five-paper draft, including the source appendix and linked cita
   with the recovered `venv/` and `.env`, bound to `127.0.0.1:8000`.
 - The script uses `exec` so signals such as Ctrl+C reach Uvicorn directly and
   trigger its normal worker, scheduler, and database-pool cleanup.
-
-### Fresh macOS recovery from verified PostgreSQL snapshot (2026-07-25)
-
-- Verified every file in `TheseusInsight-db-snapshot-20260725T121753Z/` against
-  `SHA256SUMS`; all checks passed.
-- Verified the separately restored `.env` file and `APP_SECRET_KEY` against the
-  snapshot fingerprints without exposing their values; both matched exactly.
-- Recreated the archived `theseus` PostgreSQL role and restored `theseusdb` into
-  the fresh local PostgreSQL 18.4 cluster with `pg_restore --create
-  --exit-on-error --jobs=4`.
-- Confirmed all 41 base tables restored, including 277,493 papers. PostgreSQL
-  loaded `pg_trgm` 1.6 and upgraded the restored pgvector extension from 0.8.0
-  to the locally installed compatible version, 0.8.5.
-- Used `uv` to install managed CPython 3.11.15 and create the repository-local
-  `venv/`; installed all 237 backend dependencies from `requirements.txt`.
-- Installed 624 frontend packages with `npm ci` and completed a clean
-  TypeScript/Vite production build.
-- Recreated the ignored runtime directories under `data/`.
-- Started the backend with `.env` loaded before module import. Startup skipped
-  all 17 already-applied migrations, verified all critical tables and the
-  `paper_profile_scores` unique constraint, and started the task workers and
-  scheduler successfully.
-- End-to-end checks passed: `/`, `/openapi.json`, `/api/profiles`, and a
-  paginated `/api/papers` request all returned HTTP 200.
 
 ### Codegen-drift fix: `auto_tune_batch_size` wired end-to-end (2026-06-10, session 8)
 
@@ -502,41 +492,6 @@ commit gated on a green characterization suite.
   task workers, scheduler, WebSocket manager, and database pools shut down.
 - Added and shell-syntax-checked `start.sh`; it resolves its own directory
   before launching, so it also works when invoked from outside the repository.
-
-### 2026-07-25: Fresh OS database and application recovery
-- Found a fresh Homebrew PostgreSQL 18.4 cluster running on the local Unix socket
-  and TCP port 5432. The `theseus` role and `theseusdb` database were absent, so
-  there was no pre-existing target data to overwrite.
-- Confirmed Homebrew pgvector 0.8.5 supports PostgreSQL 18 and was available to
-  the server. The snapshot originated on PostgreSQL 14.18 with pgvector 0.8.0.
-- Verified the complete directory-format archive before restore; every entry in
-  `SHA256SUMS` returned `OK`.
-- Recreated the role from `theseus-role.sql`, preserving its archived password
-  hash, then restored the database with four parallel jobs. `pg_restore`
-  completed with exit code 0 and no active restore sessions remained.
-- Post-restore database checks found 41 public base tables, 277,493 rows in
-  `papers`, and extensions `pg_trgm:1.6`, `plpgsql:1.0`, and `vector:0.8.5`.
-- The restored `.env` and `APP_SECRET_KEY` fingerprints matched the values
-  recorded before the OS reinstall, preserving access to encrypted settings in
-  the database.
-- Apple Command Line Tools supplied only Python 3.9.6, below the repository's
-  declared Python 3.10+ requirement. Used `uv 0.11.32` to download CPython
-  3.11.15 and build `venv/`, matching the Dockerfile's Python 3.11 runtime.
-- `uv pip install -r requirements.txt` resolved and installed 237 packages,
-  including the Git-based LLMFactory dependency and a locally built
-  `llama-cpp-python`.
-- `npm ci` installed 624 packages. npm reported 24 existing dependency
-  advisories and noted deferred install-script approvals for `esbuild` and
-  `fsevents`; the subsequent production build nevertheless completed
-  successfully (13,752 modules transformed).
-- Backend startup initially spent about one minute importing the ML stack, then
-  completed normally. Migration verification reported 0 applied, 17 skipped,
-  all critical tables present, and the required profile-score constraint intact.
-- pydub emitted the only runtime warning: `ffmpeg`/`avconv` is not installed.
-  Core API and frontend serving are unaffected; media generation remains to be
-  validated after adding `ffmpeg`.
-- HTTP smoke tests returned 200 for the built React frontend, OpenAPI document,
-  restored profile data, and restored paper data.
 
 ### 2026-03-13: Newsletter LM Studio investigation
 - Confirmed live DB orchestration still points the newsletter judge at LM Studio (`ibm/granite-4-h-tiny`).

@@ -190,36 +190,37 @@ def test_local_preview_keeps_styled_html_and_markdown(tmp_path):
         save_preview(output, 'replacement')
 
 
-def test_source_appendix_links_are_scoped_by_paper(brief, evidence):
-    from html.parser import HTMLParser
-    from theseus_insight.pipeline.newsletter_quality import assemble_newsletter
+def test_narrative_preserves_checked_prose_without_reference_clutter(brief, evidence):
+    from copy import deepcopy
+    from bs4 import BeautifulSoup
+    from theseus_insight.pipeline.newsletter_quality import assemble_newsletter, render_brief
     from theseus_insight.communication.rendering import render_newsletter_html
     papers = [{'title': title, 'url': f'https://example.org/{i}',
                'brief': brief.model_dump(), 'evidence': evidence}
               for i, title in enumerate(['First paper', 'Second paper'])]
-    content = assemble_newsletter('Introduction', papers)
-    body, notes = content.split('## Source notes', 1)
-    assert body.index('**What Changed:**') < body.index('**Why it matters:**') < body.index('**Evidence:**') < body.index('**Caveat:**')
-    assert 'source-P1-E1' in notes and 'source-P2-E1' in notes
-    assert '### 1. First paper' in notes and '### 2. Second paper' in notes
-    assert evidence['claims'][0]['quote'] not in body
+    before = deepcopy(papers)
+    content = assemble_newsletter('A saved summary. (P1, P2)', papers)
+    assert papers == before  # Evidence and internal citations survive presentation.
+    assert '## 1. First paper' in content and '## 2. Second paper' in content
+    for hidden in ['Source notes', '**What Changed', '**Evidence', '**Caveat',
+                   '**Why it matters', 'P1', 'P2', 'E1', '#source-']:
+        assert hidden not in content
+    for field in Brief.model_fields:
+        assert getattr(brief, field).text in content
+    assert brief.why_it_matters.text + ' ' + brief.caveat.text in content
+    parsed = BeautifulSoup(render_newsletter_html(content), 'html.parser')
+    assert [a['href'] for a in parsed.find_all('a')] == ['https://example.org/0', 'https://example.org/1']
+    assert len(parsed.find_all('hr')) == 3
+    assert 'title-block' in str(parsed)
+    brief.evidence.evidence_ids = ['E999']
+    with pytest.raises(ValueError, match='Citation'):
+        render_brief('Broken citation', 'https://example.org', brief, evidence)
 
-    class Anchors(HTMLParser):
-        def __init__(self):
-            super().__init__()
-            self.ids, self.links, self.names = [], [], []
-        def handle_starttag(self, tag, attrs):
-            attrs = dict(attrs)
-            if 'id' in attrs: self.ids.append(attrs['id'])
-            if tag == 'a' and 'name' in attrs: self.names.append(attrs['name'])
-            if tag == 'a': self.links.append(attrs.get('href', ''))
-    parsed = Anchors()
-    parsed.feed(render_newsletter_html(content))
-    assert len(parsed.ids) == len(set(parsed.ids))
-    assert {'#source-P1-E1', '#source-P2-E1', '#paper-P1', '#paper-P2'} <= set(parsed.links)
-    assert all(href[1:] in parsed.ids for href in parsed.links if href.startswith('#'))
-    assert all(href[1:] in parsed.names for href in parsed.links if href.startswith('#'))
-    assert 'https://example.org/0' in parsed.links
+
+def test_saved_summary_markers_are_removed_without_damaging_prose():
+    from theseus_insight.pipeline.newsletter_quality import strip_paper_markers
+    assert strip_paper_markers(r"Reader's results (P1, P2). Next \(P3\).") == "Reader's results. Next."
+    assert strip_paper_markers('Results (within window) remain qualified.') == 'Results (within window) remain qualified.'
 
 
 def test_plain_text_entities_render_without_corruption_or_html_injection():
@@ -245,9 +246,10 @@ def test_preamble_covers_all_papers_in_prose(brief):
     complete = {'paragraphs': [{'text': paragraph * 2, 'paper_ids': [f'P{i}' for i in range(1, 6)]}]}
     output = build_intro(Client([complete, {'supported': True, 'issues': []}]), papers)
     assert not output.startswith('Dear Reader') and '\n- ' not in output
-    assert 'P5' in output
+    assert 'P5' not in output
     fallback = intro_excerpts(papers)
-    assert all(f'(P{i})' in fallback for i in range(1, 6))
+    assert not any(f'(P{i})' in fallback for i in range(1, 6))
+    assert fallback.count(brief.what_changed.text) == 5
     assert '\n- ' not in fallback
 
 
@@ -284,3 +286,51 @@ def test_role_budget_does_not_mutate_cached_client():
     client = BudgetClient()
     structured(client, 'Score', {}, EditorialScore)
     assert client.max_new_tokens == 16000
+
+
+@pytest.mark.parametrize('marker', ['(E1, E2, E3)', '[E1; E2]', '(E1–E3)', r'\(E1, E2\)', '(E1 and E2)'])
+def test_evidence_marker_cleanup_is_narrow(marker):
+    from theseus_insight.pipeline.newsletter_quality import strip_evidence_markers
+    assert strip_evidence_markers('Supported finding ' + marker + '.') == 'Supported finding.'
+    unchanged = 'E1 enzyme activity (E2 binding) and model E3 remain meaningful.'
+    assert strip_evidence_markers(unchanged) == unchanged
+
+
+def test_intro_fallback_removes_copied_evidence_ids_without_changing_artifact(brief, caplog):
+    from copy import deepcopy
+    from theseus_insight.pipeline.newsletter_quality import intro_or_excerpts, assemble_newsletter
+    brief.what_changed.text += ' The credit assignment problem remains (E1, E2, E3).'
+    papers = [{'title': 'A paper', 'brief': brief.model_dump()}]
+    original = deepcopy(papers)
+    intro, fallback = intro_or_excerpts(Client([{'invalid': True}] * 2), papers)
+    assert fallback and intro.startswith('This issue presents 1 research papers.')
+    assert 'The credit assignment problem remains.' in intro
+    assert '(E1' not in intro
+    assert papers == original
+    assert 'intro using contribution fallback' in caplog.text
+    # Previously saved Markdown also gets cleaned at final assembly.
+    assert '(E1' not in assemble_newsletter(r'A saved finding \(E1, E2\).', [])
+
+
+def test_intro_input_omits_evidence_metadata_and_retries_citation_leak(brief):
+    from theseus_insight.pipeline.newsletter_quality import build_intro
+    brief.what_changed.text += ' Supported by the study (E1, E2).'
+    papers = [{'title': 'A paper', 'brief': brief.model_dump()}]
+    prose = ('The work examines structured search and the computational cost of repeated states, '
+             'reporting a reduction in redundant exploration while preserving accuracy in the tested setting. '
+             'This provides a possible direction for agent development, though applications outside the evaluated benchmark require further validation.')
+    leaked = {'paragraphs': [{'text': prose + ' (E1, E2)', 'paper_ids': ['P1']}]}
+    clean = {'paragraphs': [{'text': prose, 'paper_ids': ['P1']}]}
+    client = Client([leaked, clean, {'supported': True, 'issues': []}])
+    output = build_intro(client, papers)
+    payload = json.loads(client.calls[0]['messages'][0]['content'].split('\n')[-1])
+    assert 'evidence_ids' not in json.dumps(payload)
+    assert '(E1' not in json.dumps(payload)
+    assert 'evidence citation markers' in client.calls[1]['messages'][0]['content']
+    assert '(E1' not in output
+
+
+def test_brief_rejects_inline_evidence_markers(brief, evidence):
+    brief.what_changed.text += ' (E1, E2)'
+    with pytest.raises(ValueError, match='only in evidence_ids'):
+        validate_brief(brief, evidence, 280)

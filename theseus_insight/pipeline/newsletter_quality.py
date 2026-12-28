@@ -165,6 +165,8 @@ def validate_brief(brief, evidence, word_limit):
     valid_ids = {c['id'] for c in evidence['claims']}
     for name in Brief.model_fields:
         item = getattr(brief, name)
+        if strip_evidence_markers(item.text) != item.text:
+            raise ValueError('Put evidence citations only in evidence_ids, never in text')
         if name == 'caveat' and item.text == MISSING_LIMITATION and not item.evidence_ids:
             if any(c['category'] == 'limitation' for c in evidence['claims']):
                 raise ValueError('The evidence includes limitations; report one rather than the missing-evidence disclaimer')
@@ -214,23 +216,26 @@ def _paper_anchor(paper_id):
 
 
 def render_brief(title, url, brief, evidence, *, paper_id='P1'):
-    anchor = _paper_anchor(paper_id)
+    _paper_anchor(paper_id)
     if urlsplit(url).scheme not in {'http', 'https'}:
         raise ValueError('Paper link must be HTTP(S)')
     safe_url = url.replace(' ', '%20').replace('(', '%28').replace(')', '%29').replace('\n', '')
-    labels = {'what_changed': 'What Changed', 'why_it_matters': 'Why it matters',
-              'evidence': 'Evidence', 'caveat': 'Caveat'}
-    lines = [f'<a id="{anchor}" name="{anchor}"></a>', f'## {paper_id[1:]}. {plain(title)}',
-             f'[Read paper](<{safe_url.replace(">", "%3E").replace("<", "%3C")}>)']
+    lines = [f'## {paper_id[1:]}. {plain(title)}']
     valid_ids = {claim['id'] for claim in evidence['claims']}
-    for field, label in labels.items():
+    # Keep citation validation even though the reader sees only prose. The
+    # original field-level references and quotations remain in the artifact.
+    for field in Brief.model_fields:
         value = getattr(brief, field)
         if not set(value.evidence_ids) <= valid_ids:
-            raise ValueError('Citation has no source note')
+            raise ValueError('Citation has no matching evidence record')
         if any(not re.fullmatch(r'E[1-9]\d*', ident) for ident in value.evidence_ids):
             raise ValueError('Invalid evidence ID')
-        refs = ', '.join(f'[{paper_id}·{plain(ident)}](#source-{paper_id}-{ident})' for ident in value.evidence_ids)
-        lines.append(f'**{label}:** {plain(value.text)}' + (f' [{refs}]' if refs else ''))
+    lines.extend([
+        plain(brief.what_changed.text),
+        plain(brief.evidence.text),
+        plain(brief.why_it_matters.text + ' ' + brief.caveat.text),
+        f'[Read paper](<{safe_url.replace(">", "%3E").replace("<", "%3C")}>)',
+    ])
     return '\n\n'.join(lines)
 
 
@@ -240,7 +245,7 @@ def render_source_notes(papers):
         paper_id = f'P{i}'
         brief = Brief.model_validate(paper['brief'])
         used = {ident for field in Brief.model_fields for ident in getattr(brief, field).evidence_ids}
-        lines.extend([f'### {i}. {plain(paper["title"])}', f'[Back to paper](#{_paper_anchor(paper_id)})'])
+        lines.append(f'### {i}. {plain(paper["title"])}')
         for claim in paper['evidence']['claims']:
             if claim['id'] in used:
                 if not re.fullmatch(r'E[1-9]\d*', claim['id']):
@@ -253,10 +258,10 @@ def render_source_notes(papers):
 
 
 def assemble_newsletter(intro, papers):
-    """Render paper-scoped citations and a single source appendix in issue order."""
+    """Render narrative prose; retain detailed evidence in the edition artifact."""
     sections = [render_brief(p['title'], p['url'], Brief.model_validate(p['brief']),
                 p['evidence'], paper_id=f'P{i}') for i, p in enumerate(papers, 1)]
-    return '\n\n---\n\n'.join([intro, *sections, render_source_notes(papers), '~Theseus Insight'])
+    return '\n\n---\n\n'.join([strip_evidence_markers(strip_paper_markers(intro)), *sections, '~Theseus Insight'])
 
 
 def paper_key(row):
@@ -307,7 +312,12 @@ class IntroReview(StrictModel):
 
 
 def build_intro(client, papers):
-    inputs = [{'id': f'P{i+1}', 'title': p['title'], 'brief': p['brief']} for i, p in enumerate(papers)]
+    # The summary needs checked prose, not per-paper evidence identifiers (which
+    # restart at E1 for every paper). Keep those in the original artifact only.
+    inputs = [{'id': f'P{i+1}', 'title': p['title'],
+               'brief': {name: strip_evidence_markers(p['brief'][name]['text'])
+                         for name in Brief.model_fields}}
+              for i, p in enumerate(papers)]
     def validate(intro):
         valid = {p['id'] for p in inputs}
         covered = set()
@@ -316,6 +326,8 @@ def build_intro(client, papers):
                 raise ValueError('Summary paragraphs need valid paper IDs and 20–120 words')
             if re.search(r'https?://|<[^>]+>', paragraph.text):
                 raise ValueError('Summary text must be plain prose; references belong in paper_ids')
+            if strip_evidence_markers(paragraph.text) != paragraph.text:
+                raise ValueError('Summary prose must not contain evidence citation markers')
             if not set(re.findall(r'\bP\d+\b', paragraph.text)) <= set(paragraph.paper_ids):
                 raise ValueError('Inline paper references must match paragraph paper_ids')
             covered.update(paragraph.paper_ids)
@@ -327,22 +339,36 @@ def build_intro(client, papers):
     review = structured(client, INTRO_REVIEW, {'papers': inputs, 'intro': intro.model_dump()}, IntroReview)
     if not review.supported or review.issues:
         raise ValueError('Introduction failed source-support review')
-    # Some local models repeat reference markers in prose despite the schema.
-    # Remove only citation markers; retain the validated paragraph-level references.
-    return '\n\n'.join(plain(re.sub(r'\s*[\[(]P\d+(?:\s*[,;]\s*P\d+)*[\])]', '', p.text))
-                       + ' (' + ', '.join(p.paper_ids) + ')' for p in intro.paragraphs)
+    return '\n\n'.join(plain(strip_paper_markers(p.text)) for p in intro.paragraphs)
+
+
+def strip_paper_markers(text):
+    """Remove standalone citation markers, including escaped saved Markdown."""
+    return re.sub(r'\s*(?:\\?[\[(])P\d+(?:\s*[,;]\s*P\d+)*(?:\\?[\])])', '', text)
+
+
+def strip_evidence_markers(text):
+    """Remove citation-only E-ID groups, preserving scientific names and prose.
+
+    Accept raw or Markdown-escaped parentheses/brackets, plus comma/semicolon
+    lists and ranges. Never delete bare E1 tokens or mixed explanatory clauses.
+    """
+    ident = r'E[1-9]\d*'
+    group = rf'{ident}(?:\s*(?:[,;–—-]|and)\s*{ident})*'
+    return re.sub(rf'[ \t]*(?:\\?\({group}\\?\)|\\?\[{group}\\?\])', '', text)
 
 
 def intro_excerpts(papers):
     """Faithful prose overview of all contributions if synthesis fails review."""
     return 'This issue presents ' + str(len(papers)) + ' research papers. ' + ' '.join(
-        plain(p['brief']['what_changed']['text']) + f' (P{i+1})'
-        for i, p in enumerate(papers))
+        plain(strip_evidence_markers(p['brief']['what_changed']['text']))
+        for p in papers)
 
 
 def intro_or_excerpts(client, papers):
     """Use the same verified synthesis/fallback policy in production and evaluation."""
     try:
         return build_intro(client, papers), False
-    except ValueError:
+    except ValueError as exc:
+        logging.getLogger(__name__).warning('Newsletter intro using contribution fallback: %s', str(exc)[:1000])
         return intro_excerpts(papers), True

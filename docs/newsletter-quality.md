@@ -6,37 +6,33 @@ The local deployment command remains `./start.sh`. Migration 018 runs at startup
 
 ## What an issue contains
 
-Two featured papers receive up to 280 words of editorial text each; subsequent briefs receive up to 160. Each has **What Changed**, **Why it matters**, **Evidence**, **Caveat**, and a paper link, in that order. A single source-notes appendix at the end groups short original excerpts and evidence IDs by paper. Citations link to paper-scoped HTML anchors, and each notes group links back to its summary. Internal navigation requires a renderer or email client that preserves HTML anchors; external paper links remain ordinary links. Those notes are additional to the editorial word budget. Full source text, extracted claims, model/configuration provenance, and accepted briefs are retained in the edition artifact and per-paper checkpoints.
-
-Paper headings are numbered directly: **1. Paper title**, **2. Paper title**, and so on. The source appendix repeats the same number and title for each group. There is no separate “Paper P1” label above a title. The layout is:
+Two featured papers receive up to 280 words each; subsequent entries receive up to 160. The reader sees numbered titles, three connected paragraphs per paper, and one **Read paper** link. The opening paragraph introduces the problem and contribution, the second develops the findings, and the third connects relevance with limitations. The writer composes these as one narrative, with no visible field labels or citation IDs.
 
 ```text
 Issue summary covering all included papers
 
 1. First paper title
+   Problem and contribution
+
+   Findings and evaluation conditions
+
+   Relevance and limitations
+
    Read paper
-   What Changed
-   Why it matters
-   Evidence
-   Caveat
 
 2. Second paper title
    ...
 
-Source notes
-   1. First paper title
-      P1·E1 (S1): source excerpt
-   2. Second paper title
-      P2·E1 (S2): source excerpt
-
 ~Theseus Insight
 ```
 
-`P2·E1` means evidence item E1 from paper 2; evidence numbering restarts per paper. `S2` identifies an extracted text chunk, not a PDF page. Visible excerpts contain at most 25 words plus an ellipsis; the saved evidence artifact contains the full quotation and source text. Horizontal rules separate the summary, papers, appendix, and signoff.
+The issue summary remains connected prose covering all included papers and undergoes a support review. Paper IDs remain internal to summary coverage validation. Neither the summary nor the paper entries show reference markers, and the email has no source appendix. Horizontal rules, styled numbered headings, and the existing HTML email presentation remain. Paper links use ordinary external HTTP(S) URLs, so reading an issue no longer depends on email-client fragment navigation. Markdown escaping precedes HTML escaping to keep apostrophes and entities readable while escaping untrusted HTML.
 
-The preamble summarizes all included papers in connected prose, covering contributions, findings, and boundaries with paper references (P1, P2, etc.), and undergoes a support review. Coverage validation requires every paper. If synthesis fails validation, it uses an extractive prose overview of all contributions rather than bullets covering only the first three. It never falls back to arbitrary raw model output. The signature appears at the end of the issue.
+Deep extraction and source verification remain unchanged. Internally, the writer still returns `what_changed`, `evidence`, `why_it_matters`, and `caveat`, each with supporting evidence IDs. The renderer displays the first two separately and joins the last two into the closing paragraph. The exact prose is checked before rendering; there is no additional unverified rewrite or extra inference pass. The saved edition artifact and per-paper checkpoints retain full source text, extracted claims, quotes, rejected quotes, and accepted briefs for later inspection. `render_source_notes` remains available for separate audit exports, but normal newsletter assembly does not call it.
 
-Citation targets have both `name` and `id` attributes: Gmail webmail supports named anchors more broadly than ID-only targets. Some mobile email clients still ignore local jumps ([compatibility tests](https://www.caniemail.com/features/html-anchor-links/)). Visible references include paper-specific labels such as P2·E4 so readers can locate the matching appendix entry even without link support. Markdown escaping precedes HTML escaping, keeping apostrophes and entities readable while escaping untrusted HTML.
+Old saved briefs can be previewed in the new layout without inference. That removes presentation clutter and regroups existing text; it does not rewrite old sentences. Newly generated briefs use the narrative writing instructions. Prompt fingerprints prevent new runs from reusing checkpoints written under the previous instructions. Existing persisted emails are not retroactively changed.
+
+If summary synthesis fails validation, an extractive prose overview includes every paper's contribution without visible paper IDs. The intro model receives only the brief text, with no evidence-ID arrays. New briefs and generated summaries reject inline evidence citation groups such as `(E1, E2)`; the fallback and final intro assembly also remove these groups from older saved prose. Cleanup preserves bare scientific identifiers and explanatory parentheses. Fallback failures are logged so a long extractive introduction can be distinguished from a successful synthesis. It never falls back to arbitrary raw model output. The signature appears at the end of the issue. These presentation changes do not reduce the sequential PDF extraction workload or guarantee a faster complete run.
 
 ## Selection and checks
 
@@ -133,7 +129,8 @@ Local artifacts in `data/evaluation/five-paper-local/` include:
 
 | Artifact | Purpose |
 | --- | --- |
-| `newsletter.html`, `newsletter.md`, `newsletter.json` | Current layout and reviewed content |
+| `newsletter-narrative-preview.*` | Narrative layout preview reusing reviewed prose |
+| `newsletter.html`, `newsletter.md`, `newsletter.json` | Prior structured layout and reviewed content |
 | `newsletter-automatic.*` | Original automatic draft, before editorial corrections |
 | `test-report.md`, `test-manifest.json` | Run details, hashes, model settings, and review findings |
 | Per-paper directories | Downloaded PDFs, parsed Markdown, evidence, rejected quotations, and saved drafts |
@@ -147,18 +144,18 @@ Two personal emails were explicitly requested and accepted by SMTP. The first ex
 
 The evaluation CLI never sends mail. Standard `GmailCommunication` distribution delivery includes the sender as well as configured recipients; it is not a strict single-recipient test path. The personal tests used an explicit one-address SMTP envelope with no CC, BCC, profile-recipient lookup, or extra sender copy.
 
-`scripts/send_newsletter.py` is a legacy database-newsletter sender. Its title-based reference reconstruction does not account for the current numbered headings and source appendix, and its normal delivery path includes the sender. It needs updating before it is used for this layout or a strict one-recipient test. The retained ad hoc test runners are local run artifacts, not a supported sending CLI.
+`scripts/send_newsletter.py` is a legacy database-newsletter sender. Its title-based reference reconstruction does not account for the current numbered headings, and its normal delivery path includes the sender. It needs updating before it is used for this layout or a strict one-recipient test. The retained ad hoc test runners are local run artifacts, not a supported sending CLI.
 
 ## Implementation and verification
 
 | File | Responsibility |
 | --- | --- |
 | `theseus_insight/prompt/newsletter_quality.py` | Extraction, writing, editorial, summary, and review instructions |
-| `theseus_insight/pipeline/newsletter_quality.py` | Schemas, source checks, editorial feedback, numbered rendering, source appendix, and assembly |
+| `theseus_insight/pipeline/newsletter_quality.py` | Schemas, source checks, editorial feedback, narrative rendering, optional audit notes, and assembly |
 | `theseus_insight/pipeline/stages/newsletter_sections.py` | Candidate processing and per-paper checkpoints |
 | `theseus_insight/pipeline/stages/newsletter_content.py` | Reviewed summary, shared assembly, and edition persistence |
 | `theseus_insight/communication/rendering.py` | Shared pure Markdown-to-HTML renderer |
 | `scripts/newsletter_eval.py` | Draft generation and human-comparison CLI |
-| `tests/unit/test_newsletter_quality.py` | Evidence, summary coverage, escaping, layout, and citation-target regressions |
+| `tests/unit/test_newsletter_quality.py` | Evidence, summary coverage, escaping, narrative layout, and internal citation regressions |
 
-Run the focused checks with `venv/bin/python -m pytest tests/unit/test_newsletter_quality.py -q`. Structural tests verify matching numbered headings, unique `name`/`id` targets, reference resolution, and readable escaped text. These checks do not replace an actual email-client rendering test. Remaining quality work includes stronger evidence-claim entailment, baseline/scope handling, reviewer calibration, and less redundant citation selection.
+Run the focused checks with `venv/bin/python -m pytest tests/unit/test_newsletter_quality.py -q`. Structural tests verify numbered headings, ordinary paper links, preserved evidence artifacts, rejection of invalid internal citations, absence of reference clutter, and readable escaped text. These checks do not replace an actual email-client rendering test. Remaining quality work includes stronger evidence-claim entailment, baseline/scope handling, reviewer calibration, and narrative readability. The September 15 `newsletter-narrative-preview.*` files reflow the saved five-paper draft without new inference; the older `newsletter.*` files and email receipts remain historical artifacts.

@@ -17,9 +17,19 @@ when available. Include negative findings and qualifications. Omit unsupported
 claims; an empty claims list is valid for references or irrelevant material.
 Do not interpret an absent limitation as evidence that there are no limitations."""
 
-WRITE = """Write a newsletter paper brief using ONLY the supplied evidence records.
+WRITE = """Write an engaging, narrative newsletter entry using ONLY the supplied evidence records.
+The four fields are internal evidence-checking units, not visible sections. Compose
+one connected story in reading order: what_changed, evidence, why_it_matters, caveat.
+The renderer makes three paragraphs: what_changed; evidence; why_it_matters followed
+immediately by caveat. Make that final pair flow naturally together. Introduce the
+problem and contribution in the opening, develop the concrete finding in the second
+paragraph, then explain its relevance and boundaries in the third. Vary sentence
+openings, explain unfamiliar terms briefly, and avoid repeating the same finding
+across fields. Write for an interested colleague rather than an academic abstract.
+Do not add field labels, bullet lists, citation markers, or evidence IDs to text.
 Provide what_changed, evidence, why_it_matters, and caveat. Each field is an object
-with text and evidence_ids. Cite IDs supporting every factual claim.
+with text and evidence_ids. Put IDs supporting every factual claim ONLY in the
+evidence_ids array. Never append citations such as (E1, E2) or [E3] to text.
 Lead with the actual contribution, not 'This paper discusses'. Explain the strongest
 result with its conditions. For why_it_matters, identify a specific connection to
 the reader's interests, explicitly labeling proposed applications as possibilities.
@@ -52,7 +62,8 @@ useful findings and their boundaries. Synthesize related work where warranted;
 acknowledge distinct topics instead of forcing a common claim. Do not repeat each
 paper's opening verbatim or output bullets, a salutation, a table of contents, or
 promotional framing. Every paper must be covered by at least one paragraph's
-paper_ids. Put references only in paper_ids, never in text. Preserve tested model
+paper_ids. Put references only in paper_ids, never in text. Evidence markers such
+as (E1, E2) or [E3] must never appear in the summary. Preserve tested model
 scales, baselines, within-training-window limits and evaluation conditions. Do not
 turn possible applications into demonstrated results. Keep measurement provenance:
 an LLM-as-a-judge emotional-intelligence score must be called an LLM-judged score,

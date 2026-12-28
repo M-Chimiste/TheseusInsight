@@ -5,7 +5,9 @@ Evaluates gathered sources for quality, relevance, and sufficiency
 to determine if the evidence is adequate for generating a comprehensive answer.
 """
 
+import json
 import logging
+import re
 from typing import Dict, Any, List
 
 from ..state import OverallState, Message
@@ -395,41 +397,25 @@ class EvidenceSelectorNode:
             }
     
     def _parse_sufficiency_response(self, response_content: str) -> bool:
-        """
-        Parse LLM response to determine sufficiency.
-        
-        Args:
-            response_content: Raw LLM response
-            
-        Returns:
-            Boolean indicating sufficiency
-        """
-        response_lower = response_content.lower()
-        
-        # Look for explicit sufficiency indicators
-        sufficient_indicators = [
-            'sufficient', 'adequate', 'enough', 'comprehensive',
-            'complete', 'satisfactory', 'yes'
-        ]
-        
-        insufficient_indicators = [
-            'insufficient', 'inadequate', 'not enough', 'incomplete',
-            'lacking', 'limited', 'no', 'more needed'
-        ]
-        
-        # Count indicators
-        sufficient_count = sum(1 for indicator in sufficient_indicators if indicator in response_lower)
-        insufficient_count = sum(1 for indicator in insufficient_indicators if indicator in response_lower)
-        
-        # Determine sufficiency based on indicator balance
-        if sufficient_count > insufficient_count:
-            return True
-        elif insufficient_count > sufficient_count:
-            return False
-        else:
-            # Tie or no clear indicators - default to insufficient for safety
-            return False
-    
+        """Recover the verdict when the full evidence response fails validation."""
+        # A model may omit scores and still supply the requested boolean.
+        start, end = response_content.find("{"), response_content.rfind("}")
+        if start >= 0 and end > start:
+            try:
+                data = json.loads(response_content[start:end + 1])
+            except json.JSONDecodeError:
+                return False
+            assessment = data.get("sufficiency_assessment")
+            return isinstance(assessment, dict) and assessment.get("is_sufficient") is True
+
+        # Match a verdict at the start of a plain-text reply.
+        return bool(re.match(
+            r"\s*(?:yes|(?:the evidence is )?(?:sufficient|adequate|enough)(?: \w+)?"
+            r"|no (?:more|further) evidence (?:is )?(?:needed|required))\s*(?:[.,!:]|$)",
+            response_content,
+            re.IGNORECASE,
+        ))
+
     def _create_selection_summary(
         self,
         sources_gathered: List[Dict[str, Any]],

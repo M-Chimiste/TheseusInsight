@@ -1,10 +1,16 @@
 # Theseus Insight Project Status
 
-## Last Updated: March 14, 2026
+## Last Updated: December 27, 2026
 
 ---
 
 ## Recent Changes
+
+### Research agent evidence verdicts (2026-12-27)
+
+When a response omitted coverage scores, the fallback counted words in the entire reply. With two evidence passages and three sources, "Complete coverage of one region" turned an explicit negative verdict into a decision to stop searching. The selector now reads the boolean from a partial assessment and checks the opening verdict for plain text.
+
+Eight cases failed on the previous parser. All 16 cases in `scripts/test_evidence_selector.py` pass with a mock model. The next live research run can check which plain-text formats local models return.
 
 ### SMTP DNS Fallback For Gmail Delivery (2026-03-14)
 

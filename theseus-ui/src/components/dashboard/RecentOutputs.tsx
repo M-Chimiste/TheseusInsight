@@ -14,6 +14,7 @@ import {
 import { useQuery } from '@tanstack/react-query';
 import { useNavigate } from 'react-router-dom';
 import { podcastHistoryApi, researchAgentApi, taskApi } from '../../services/api';
+import { NEWSLETTER_TASK_TYPES } from '../../services/taskTypes';
 
 function formatDate(d: string | undefined) {
   if (!d) return '';
@@ -137,8 +138,7 @@ export function RecentOutputs() {
     queryKey: ['dashboard', 'recent', 'tasks'],
     queryFn: async () => {
       const res = await taskApi.getRecentCompletedTasks([
-        'newsletter',
-        'custom_newsletter_run',
+        ...NEWSLETTER_TASK_TYPES,
         'podcast',
         'visualizer',
         'mindmap_expand',

@@ -12,6 +12,7 @@ dist/
 # venv
 .env
 .venv
+.venv-gemma2/
 .cache/
 env/
 venv/

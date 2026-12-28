@@ -12,12 +12,16 @@
   },
   "embedding_model": {
     "context_length": null,
+    "device": null,
+    "dtype": null,
     "gpu_offload": null,
     "host": null,
     "max_new_tokens": null,
+    "max_seq_length": null,
     "model_name": "Alibaba-NLP/gte-modernbert-base",
     "model_type": "sentence-transformers",
     "num_ctx": null,
+    "revision": null,
     "temperature": null,
     "trust_remote_code": true
   },

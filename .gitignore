@@ -131,6 +131,7 @@ celerybeat.pid
 # Environments
 .env
 .venv
+.venv-gemma2/
 env/
 venv/
 ENV/

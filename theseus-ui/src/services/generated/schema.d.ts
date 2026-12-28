@@ -4337,6 +4337,65 @@ export interface components {
              */
             recipients: string[];
         };
+        /** EmbeddingModelConfig */
+        EmbeddingModelConfig: {
+            /**
+             * Context Length
+             * @description Context window for LMStudio
+             * @example 32768
+             */
+            context_length?: number | null;
+            /** Device */
+            device?: string | null;
+            /** Dtype */
+            dtype?: string | null;
+            /**
+             * Gpu Offload
+             * @description GPU offload: 'max', 'off', or ratio 0-1
+             * @example max
+             */
+            gpu_offload?: string | null;
+            /**
+             * Host
+             * @description Custom host for Ollama, LMStudio, or Custom-OAI providers. Format: 'host:port' or 'http://host:port'. Priority: configured host > env variable > provider default. Leave empty to use OLLAMA_URL, LMSTUDIO_HOST, or provider defaults.
+             * @example athena.local:11434
+             */
+            host?: string | null;
+            /**
+             * Max New Tokens
+             * @example 2048
+             */
+            max_new_tokens?: number | null;
+            /**
+             * Max Seq Length
+             * @description Embedding input token limit, including instructions
+             */
+            max_seq_length?: number | null;
+            /** Model Name */
+            model_name: string;
+            /** Model Type */
+            model_type: string;
+            /**
+             * Num Ctx
+             * @example 4096
+             */
+            num_ctx?: number | null;
+            /**
+             * Revision
+             * @description Immutable Hugging Face model commit
+             */
+            revision?: string | null;
+            /**
+             * Temperature
+             * @example 0.7
+             */
+            temperature?: number | null;
+            /**
+             * Trust Remote Code
+             * @example false
+             */
+            trust_remote_code?: boolean | null;
+        };
         /** EmbeddingUpdateResponse */
         EmbeddingUpdateResponse: {
             /** Message */
@@ -5483,7 +5542,7 @@ export interface components {
             email_recipients?: string[];
             /**
              * End Date
-             * @example 2026-09-01
+             * @example 2026-12-22
              */
             end_date: string;
             /**
@@ -5540,7 +5599,7 @@ export interface components {
             research_interests: string;
             /**
              * Start Date
-             * @example 2026-09-07
+             * @example 2026-12-28
              */
             start_date: string;
             /**
@@ -5575,12 +5634,14 @@ export interface components {
             content_extraction_model: components["schemas"]["ModelConfig"];
             /**
              * @example {
-             *       "model_name": "Alibaba-NLP/gte-modernbert-base",
+             *       "max_seq_length": 8192,
+             *       "model_name": "google/embeddinggemma-2",
              *       "model_type": "sentence-transformers",
-             *       "trust_remote_code": true
+             *       "revision": "914f7f89142e33e77833254d9c9b90c3cef7303b",
+             *       "trust_remote_code": false
              *     }
              */
-            embedding_model: components["schemas"]["ModelConfig"];
+            embedding_model: components["schemas"]["EmbeddingModelConfig"];
             /**
              * @example {
              *       "max_new_tokens": 512,
@@ -6084,7 +6145,7 @@ export interface components {
             email_recipients?: string[] | null;
             /**
              * End Date
-             * @example 2026-09-01
+             * @example 2026-12-22
              */
             end_date: string;
             /**
@@ -6101,7 +6162,7 @@ export interface components {
             research_interests?: string | null;
             /**
              * Start Date
-             * @example 2026-09-07
+             * @example 2026-12-28
              */
             start_date: string;
             /**

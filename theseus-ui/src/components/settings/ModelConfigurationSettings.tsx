@@ -440,6 +440,39 @@ export const ModelConfigurationSettings: React.FC<ModelConfigurationSettingsProp
           </FormControl>
         </Box>
         <Box sx={{ flex: '1 1 300px', display: 'flex', flexDirection: 'column', gap: 2 }}>
+          {modelKey === 'embedding_model' && currentConfig.model_name === 'google/embeddinggemma-2' && (
+            <>
+              <TextField
+                fullWidth
+                label="Model Revision"
+                value={currentConfig.revision || ''}
+                onChange={e => handleModelConfigChange(modelKey, 'revision', e.target.value || undefined)}
+                helperText="Leave blank for the bundled revision. Keep the revision consistent across your library."
+              />
+              <TextField
+                fullWidth
+                label="Embedding Token Limit"
+                type="number"
+                value={currentConfig.max_seq_length || 8192}
+                inputProps={{ min: 1, max: 8192 }}
+                onChange={e => handleModelConfigChange(modelKey, 'max_seq_length', Number(e.target.value))}
+                helperText="Includes instructions. Use the same limit for all embeddings in the library."
+              />
+              <FormControl fullWidth>
+                <InputLabel>Embedding Device</InputLabel>
+                <Select
+                  label="Embedding Device"
+                  value={currentConfig.device || 'auto'}
+                  onChange={e => handleModelConfigChange(modelKey, 'device', e.target.value)}
+                >
+                  <MenuItem value="auto">Automatic</MenuItem>
+                  <MenuItem value="cuda">NVIDIA GPU</MenuItem>
+                  <MenuItem value="mps">Apple GPU</MenuItem>
+                  <MenuItem value="cpu">CPU</MenuItem>
+                </Select>
+              </FormControl>
+            </>
+          )}
           {typeof currentConfig.max_new_tokens === 'number' && (
             <TextField
               fullWidth
@@ -493,7 +526,7 @@ export const ModelConfigurationSettings: React.FC<ModelConfigurationSettingsProp
               )}
             />
           )}
-          {currentConfig.model_type === 'sentence-transformers' && (
+          {currentConfig.model_type === 'sentence-transformers' && currentConfig.model_name !== 'google/embeddinggemma-2' && (
             <FormControlLabel
               control={
                 <Switch

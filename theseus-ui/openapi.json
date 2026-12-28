@@ -644,6 +644,162 @@
         "title": "EmailRecipients",
         "type": "object"
       },
+      "EmbeddingModelConfig": {
+        "properties": {
+          "context_length": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Context window for LMStudio",
+            "example": 32768,
+            "title": "Context Length"
+          },
+          "device": {
+            "anyOf": [
+              {
+                "pattern": "^(auto|cuda|mps|cpu)$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Device"
+          },
+          "dtype": {
+            "anyOf": [
+              {
+                "pattern": "^(auto|float32|bfloat16)$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Dtype"
+          },
+          "gpu_offload": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "GPU offload: 'max', 'off', or ratio 0-1",
+            "example": "max",
+            "title": "Gpu Offload"
+          },
+          "host": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Custom host for Ollama, LMStudio, or Custom-OAI providers. Format: 'host:port' or 'http://host:port'. Priority: configured host > env variable > provider default. Leave empty to use OLLAMA_URL, LMSTUDIO_HOST, or provider defaults.",
+            "example": "athena.local:11434",
+            "title": "Host"
+          },
+          "max_new_tokens": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "example": 2048,
+            "title": "Max New Tokens"
+          },
+          "max_seq_length": {
+            "anyOf": [
+              {
+                "maximum": 8192.0,
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Embedding input token limit, including instructions",
+            "title": "Max Seq Length"
+          },
+          "model_name": {
+            "title": "Model Name",
+            "type": "string"
+          },
+          "model_type": {
+            "title": "Model Type",
+            "type": "string"
+          },
+          "num_ctx": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "example": 4096,
+            "title": "Num Ctx"
+          },
+          "revision": {
+            "anyOf": [
+              {
+                "pattern": "^[0-9a-f]{40}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Immutable Hugging Face model commit",
+            "title": "Revision"
+          },
+          "temperature": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "example": 0.7,
+            "title": "Temperature"
+          },
+          "trust_remote_code": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "example": false,
+            "title": "Trust Remote Code"
+          }
+        },
+        "required": [
+          "model_name",
+          "model_type"
+        ],
+        "title": "EmbeddingModelConfig",
+        "type": "object"
+      },
       "EmbeddingUpdateResponse": {
         "properties": {
           "message": {
@@ -2751,7 +2907,7 @@
             "type": "array"
           },
           "end_date": {
-            "example": "2026-09-01",
+            "example": "2026-12-22",
             "title": "End Date",
             "type": "string"
           },
@@ -2875,7 +3031,7 @@
             "type": "string"
           },
           "start_date": {
-            "example": "2026-09-07",
+            "example": "2026-12-28",
             "title": "Start Date",
             "type": "string"
           },
@@ -2925,11 +3081,13 @@
             }
           },
           "embedding_model": {
-            "$ref": "#/components/schemas/ModelConfig",
+            "$ref": "#/components/schemas/EmbeddingModelConfig",
             "example": {
-              "model_name": "Alibaba-NLP/gte-modernbert-base",
+              "max_seq_length": 8192,
+              "model_name": "google/embeddinggemma-2",
               "model_type": "sentence-transformers",
-              "trust_remote_code": true
+              "revision": "914f7f89142e33e77833254d9c9b90c3cef7303b",
+              "trust_remote_code": false
             }
           },
           "judge_model": {
@@ -3944,7 +4102,7 @@
             "title": "Email Recipients"
           },
           "end_date": {
-            "example": "2026-09-01",
+            "example": "2026-12-22",
             "title": "End Date",
             "type": "string"
           },
@@ -3968,7 +4126,7 @@
             "title": "Research Interests"
           },
           "start_date": {
-            "example": "2026-09-07",
+            "example": "2026-12-28",
             "title": "Start Date",
             "type": "string"
           },

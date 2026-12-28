@@ -37,3 +37,22 @@ def test_credentials_are_write_only(client, empty_db, monkeypatch):
     assert SettingsRepository.get_secret_setting('OPENAI_API_KEY') == 'new-secret'
     client.delete('/api/settings/credentials/OPENAI_API_KEY')
     assert SettingsRepository.get('OPENAI_API_KEY') is None
+
+
+def test_embedding_settings_roundtrip_does_not_accept_interpreter(client, empty_db, tmp_path, monkeypatch):
+    import json
+    from pathlib import Path
+    from theseus_insight.api.routers import settings
+    from theseus_insight.inference.embeddings import GEMMA_CONFIG
+
+    destination = tmp_path / "orchestration.json"
+    monkeypatch.setattr(settings, "get_config_path", lambda name: str(destination))
+    config = json.loads((Path(__file__).parents[1] / "goldens/orchestration_defaults.json").read_text())
+    config["embedding_model"] = {**GEMMA_CONFIG, "worker_python": "/client/path"}
+    response = client.put("/api/settings/orchestration", json=config)
+    assert response.status_code == 200, response.text
+    saved = client.get("/api/settings/orchestration").json()["embedding_model"]
+    assert all(saved[k] == v for k, v in GEMMA_CONFIG.items())
+    assert "worker_python" not in saved
+    assert "worker_python" not in json.loads(destination.read_text())["embedding_model"]
+    empty_db.execute("DELETE FROM settings WHERE key='orchestration'")

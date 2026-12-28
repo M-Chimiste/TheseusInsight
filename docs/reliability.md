@@ -51,6 +51,28 @@ For Docker, run the same command through `docker compose run --rm --no-deps thes
 
 Already-migrated values are authenticated and left unchanged. Migration is transactional and prints only key names. Existing environment credentials remain usable while legacy values await migration. Untagged stored credentials without an environment fallback cause startup to fail with a migration instruction; the system does not guess the format or silently use corrupted secrets.
 
+## Optional EmbeddingGemma 2
+
+New installations keep `Alibaba-NLP/gte-modernbert-base` by default. To use `google/embeddinggemma-2` with an empty library, install its runtime and select the model **before ingesting papers**. No database conversion is needed for an empty library.
+
+The application pins Transformers 5.8.1 for PDF processing. Gemma runs in a separate Python environment so the main lock stays intact. For a local checkout, run these commands from the repository root.
+
+```sh
+python3.11 -m venv .venv-gemma2
+.venv-gemma2/bin/python -m pip install -r scripts/requirements-gemma2.txt
+```
+
+The app looks for `.venv-gemma2/bin/python`. To place it elsewhere, set `GEMMA2_PYTHON` to the interpreter path in the server environment. For Docker Compose, build the optional runtime into the image and start the stack with that image.
+
+```sh
+docker compose build --build-arg INSTALL_GEMMA2=true theseus-insight-app
+docker compose up
+```
+
+In Settings, choose the `sentence-transformers` provider and enter `google/embeddinggemma-2` as the embedding model. Leaving the revision blank selects `914f7f89142e33e77833254d9c9b90c3cef7303b`. The default limit is 8,192 tokens including instructions. The worker uses local pipes, loads weights on first use and returns normalized 768-dimensional vectors. It needs access to the model files or a populated local cache.
+
+**Existing libraries** should keep their current model, revision and token limit until their stored embeddings can be rebuilt together. Changing settings does not convert existing vectors. Two models can both produce 768 numbers and still give incompatible similarity scores. Search filters vectors by model name. The missing-vector backfill skips papers that already have a named embedding. An existing library already using Gemma can keep its saved settings.
+
 ## Jobs, recovery, and delivery
 
 Migration 017 adds dispatch, delivery receipts, and stage diagnostics. The optional paper-vector HNSW index is built separately: it must not hold up API startup. Migrations serialize across API instances and readiness stays false until required schema changes complete.

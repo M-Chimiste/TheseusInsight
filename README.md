@@ -175,6 +175,7 @@ Theseus Insight leverages **[LLMFactory](https://github.com/M-Chimiste/LLMFactor
 - **Custom OpenAI-Compatible** - Any OpenAI-compatible API endpoint
 
 **Embedding Models:**
+- **EmbeddingGemma 2** - Optional 768-dimensional model with separate prompts for search queries and papers. See [setting up EmbeddingGemma 2](docs/reliability.md#optional-embeddinggemma-2) before selecting it.
 - **Sentence Transformers** - HuggingFace embedding models with GPU acceleration
 - **Ollama Embeddings** - Local embedding generation via Ollama
 

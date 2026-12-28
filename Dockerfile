@@ -55,6 +55,14 @@ COPY requirements.lock .
 RUN pip install --no-cache-dir --upgrade pip && \
     pip install --no-cache-dir --no-deps -r requirements.lock
 
+# Opt in to the separate embedding runtime without changing Docling's dependencies.
+ARG INSTALL_GEMMA2=false
+COPY scripts/requirements-gemma2.txt /tmp/requirements-gemma2.txt
+RUN if [ "$INSTALL_GEMMA2" = "true" ]; then \
+        python -m venv --system-site-packages /app/.venv-gemma2 && \
+        /app/.venv-gemma2/bin/pip install --no-cache-dir -r /tmp/requirements-gemma2.txt; \
+    fi
+
 # Copy the backend application code
 # Adjust these COPY commands based on your project structure
 COPY ./theseus_insight ./theseus_insight

@@ -13,7 +13,8 @@ from .api.routers import all_routers, websocket_manager
 from .api.dependencies import CREDENTIAL_KEYS
 from .api.tasks import task_manager
 from .scheduler import scheduler
-from .api.models import ModelConfig, TTSModelConfig, OrchestrationConfig
+from .api.models import EmbeddingModelConfig, ModelConfig, TTSModelConfig, OrchestrationConfig
+from .inference.embeddings import DEFAULT_EMBEDDING_CONFIG
 from .data_access import SettingsRepository
 
 from pydantic import BaseModel, Field, ValidationError
@@ -126,7 +127,7 @@ async def lifespan(app_instance: FastAPI):
                 try:
                     with open(orchestration_json_path, 'r') as f:
                         default_orchestration_data = json.load(f)
-                    default_embedding_model = ModelConfig(model_name='Alibaba-NLP/gte-modernbert-base', model_type='sentence-transformers', trust_remote_code=True)
+                    default_embedding_model = EmbeddingModelConfig(**DEFAULT_EMBEDDING_CONFIG)
                     default_judge_model = ModelConfig(model_name='phi4-mini:3.8b-q8_0', model_type='ollama', max_new_tokens=512, temperature=0.1, num_ctx=4096)
                     default_content_extraction_model = ModelConfig(model_name='gemma3:27b-it-qat', model_type='ollama', max_new_tokens=4096, temperature=0.1, num_ctx=131072)
                     default_newsletter_sections_model = ModelConfig(model_name='gemma3:27b-it-qat', model_type='ollama', max_new_tokens=4096, temperature=0.1, num_ctx=131072)
@@ -134,7 +135,7 @@ async def lifespan(app_instance: FastAPI):
                     default_podcast_model = ModelConfig(model_name='gemini-2.0-flash', model_type='gemini', max_new_tokens=8192, temperature=0.1, num_ctx=131072)
                     default_tts_model = TTSModelConfig(tts_provider='openai', tts_model_name='tts-1', speaker_1_voice='sage', speaker_1_speed=1.0, speaker_2_voice='ash', speaker_2_speed=1.0)
                     orchestration_config = OrchestrationConfig(
-                        embedding_model=ModelConfig(**default_orchestration_data.get('embedding_model', default_embedding_model.dict())),
+                        embedding_model=EmbeddingModelConfig(**default_orchestration_data.get('embedding_model', default_embedding_model.dict())),
                         judge_model=ModelConfig(**default_orchestration_data.get('judge_model', default_judge_model.dict())),
                         content_extraction_model=ModelConfig(**default_orchestration_data.get('content_extraction_model', default_content_extraction_model.dict())),
                         newsletter_sections_model=ModelConfig(**default_orchestration_data.get('newsletter_sections_model', default_newsletter_sections_model.dict())),

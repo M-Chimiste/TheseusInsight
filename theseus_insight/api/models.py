@@ -89,6 +89,13 @@ class ModelConfig(BaseModel):
 
     # Any other model-specific parameters can be added here or in a Dict[str, Any]
 
+class EmbeddingModelConfig(ModelConfig):
+    revision: Optional[str] = Field(None, pattern=r"^[0-9a-f]{40}$", description="Immutable Hugging Face model commit")
+    max_seq_length: Optional[int] = Field(None, ge=1, le=8192, description="Embedding input token limit, including instructions")
+    device: Optional[str] = Field(None, pattern=r"^(auto|cuda|mps|cpu)$")
+    dtype: Optional[str] = Field(None, pattern=r"^(auto|float32|bfloat16)$")
+
+
 class TTSModelConfig(BaseModel):
     tts_provider: str
     tts_model_name: str
@@ -119,7 +126,7 @@ class MindMapConfig(BaseModel):
     max_nodes_per_order: int = Field(20, ge=5, le=50, description="Maximum number of nodes to expand from each paper in multi-order expansion")
 
 class OrchestrationConfig(BaseModel):
-    embedding_model: ModelConfig = Field(..., example={"model_name": "Alibaba-NLP/gte-modernbert-base", "model_type": "sentence-transformers", "trust_remote_code": True})
+    embedding_model: EmbeddingModelConfig = Field(..., example={"model_name": "google/embeddinggemma-2", "model_type": "sentence-transformers", "trust_remote_code": False, "revision": "914f7f89142e33e77833254d9c9b90c3cef7303b", "max_seq_length": 8192})
     judge_model: ModelConfig = Field(..., example={"model_name": "phi4-mini:3.8b-q8_0", "model_type": "ollama", "max_new_tokens": 512, "temperature": 0.1, "num_ctx": 4096})
     content_extraction_model: ModelConfig = Field(..., example={"model_name": "gemma3:27b-it-qat", "model_type": "ollama", "max_new_tokens": 4096, "temperature": 0.1, "num_ctx": 131072})
     newsletter_sections_model: ModelConfig = Field(..., example={"model_name": "gemma3:27b-it-qat", "model_type": "ollama", "max_new_tokens": 4096, "temperature": 0.1, "num_ctx": 131072})

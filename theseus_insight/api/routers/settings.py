@@ -6,10 +6,11 @@ import os
 from ..models import (
     OrchestrationConfig, ArxivCategoriesConfig, ModelProvider,
     ResearchInterests, EmailRecipients, VisualizerSettings,
-    ModelConfig, TTSModelConfig, ResearchAgentModelConfigApi,
+    EmbeddingModelConfig, ModelConfig, TTSModelConfig, ResearchAgentModelConfigApi,
     MindMapConfig
 )
 from ..dependencies import CREDENTIAL_KEYS
+from ...inference.embeddings import DEFAULT_EMBEDDING_CONFIG
 from ...utils.path_resolver import get_config_path, config_file_exists
 from ... import theseus_insight as ti_module
 from ...data_access import SettingsRepository
@@ -46,7 +47,7 @@ async def get_orchestration_config_api():
                     loaded_config_data = json.load(f)
         
         # Define comprehensive defaults that Pydantic models expect
-        default_embedding_model = ModelConfig(model_name='Alibaba-NLP/gte-modernbert-base', model_type='sentence-transformers', trust_remote_code=True)
+        default_embedding_model = EmbeddingModelConfig(**DEFAULT_EMBEDDING_CONFIG)
         default_judge_model = ModelConfig(model_name='phi4-mini:3.8b-q8_0', model_type='ollama', max_new_tokens=512, temperature=0.1, num_ctx=4096)
         default_content_extraction_model = ModelConfig(model_name='gemma3:27b-it-qat', model_type='ollama', max_new_tokens=4096, temperature=0.1, num_ctx=131072)
         default_newsletter_sections_model = ModelConfig(model_name='gemma3:27b-it-qat', model_type='ollama', max_new_tokens=4096, temperature=0.1, num_ctx=131072)
@@ -110,7 +111,7 @@ async def get_orchestration_config_api():
             research_agent_model_config_data['answer_generator_model'] = default_research_agent_config.answer_generator_model
 
         final_config = OrchestrationConfig(
-            embedding_model=ModelConfig(**embedding_model_data),
+            embedding_model=EmbeddingModelConfig(**embedding_model_data),
             judge_model=ModelConfig(**judge_model_data),
             content_extraction_model=ModelConfig(**content_extraction_model_data),
             newsletter_sections_model=ModelConfig(**newsletter_sections_model_data),

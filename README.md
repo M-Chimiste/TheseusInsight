@@ -48,7 +48,7 @@ The system introduces the **Mind-Map Explorer**, an interactive visualization sy
    cd TheseusInsight
    ```
 
-2. **Create a `.env` file** with your API keys (see [Environment Variables](#environment-variables)):
+2. **Create a `.env` file** with separate random values for `APP_AUTH_TOKEN` and `APP_SECRET_KEY`. Add the [provider keys](#environment-variables) you use. Keep the encryption key when upgrading an existing deployment. See [credential migration](docs/reliability.md) before upgrading older installations.
    ```bash
    OPENAI_API_KEY=your_key_here
    ANTHROPIC_API_KEY=your_key_here
@@ -60,7 +60,7 @@ The system introduces the **Mind-Map Explorer**, an interactive visualization sy
    ```bash
    docker compose up --build
    ```
-   The API and built React frontend will be available on <http://localhost:8000>.
+   Open <http://localhost:8000>. When prompted, use `theseus` as the username and the value of `APP_AUTH_TOKEN` as the password.
 
 > **📋 Note:** Theseus Insight requires PostgreSQL with pgvector. SQLite is no longer supported. For local PostgreSQL installations (without Docker), see [Database Setup](#database-setup).
 
@@ -480,6 +480,7 @@ Create a `.env` file in the project root containing keys and settings:
 | `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_SESSION_TOKEN`, `REGION_NAME` | Credentials for Amazon Polly TTS |
 | `PRODUCTION_FRONTEND_URL` | Allowed origin for CORS when deploying the frontend |
 | `RUNNING_IN_DOCKER` | Set to `true` in Docker images for correct static file paths |
+| `APP_AUTH_TOKEN` | Browser and API password for Docker or remote access |
 | `APP_SECRET_KEY` | Secret used to encrypt API credentials stored in the database |
 
 ### PostgreSQL Connection Examples

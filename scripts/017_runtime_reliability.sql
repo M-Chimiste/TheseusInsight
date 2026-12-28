@@ -54,6 +54,8 @@ CREATE TABLE IF NOT EXISTS task_stage_events (
 );
 CREATE INDEX IF NOT EXISTS task_stage_events_task ON task_stage_events(task_id, created_at);
 
--- Model identity is filtered by retrieval; dimensions remain the existing 768.
-CREATE INDEX IF NOT EXISTS idx_papers_embedding_hnsw
-    ON papers USING hnsw (embedding vector_cosine_ops);
+-- The optional paper-vector HNSW index is deliberately NOT built at startup.
+-- On a populated library it can take minutes or longer and a regular index
+-- build also blocks writes. Build it separately with:
+--   python -m scripts.build_search_index --build
+-- Databases which already applied the original 017 retain their existing index.

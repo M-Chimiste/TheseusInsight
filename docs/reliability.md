@@ -53,7 +53,37 @@ Already-migrated values are authenticated and left unchanged. Migration is trans
 
 ## Jobs, recovery, and delivery
 
-Migration 017 adds dispatch, delivery receipts, stage diagnostics, and a paper-vector HNSW index. It can take time on a large library; migrations serialize across API instances and readiness stays false until startup completes.
+Migration 017 adds dispatch, delivery receipts, and stage diagnostics. The optional paper-vector HNSW index is built separately: it must not hold up API startup. Migrations serialize across API instances and readiness stays false until required schema changes complete.
+
+### Optional vector-search index maintenance
+
+An earlier version of migration 017 built `idx_papers_embedding_hnsw` inside the startup transaction. On a large library, this could take minutes or longer with only an “Applying 017” log line, and the ordinary index build blocked writes. The updated 017 omits that expensive step. Databases that already applied it keep their existing index and migration history; no index or paper data is dropped. Search still works without this optional index, although vector searches may be slower.
+
+From the repository root, inspect the index and any active build without changing the database:
+
+```sh
+venv/bin/python -m scripts.build_search_index --status
+```
+
+The command loads `DATABASE_URL` from the environment or `.env`. It reports index validity, the current build phase, scanned blocks/tuples, and blocking process IDs. Block progress is not a guaranteed time estimate. An index created by the old transactional migration may not appear in the index catalog until commit; the progress view can still show it being built.
+
+When you choose to build the index, run:
+
+```sh
+venv/bin/python -m scripts.build_search_index --build
+```
+
+This explicit maintenance command uses `CREATE INDEX CONCURRENTLY` on an autocommit connection, outside startup. It permits normal reads and writes during the build but still consumes CPU, memory, and I/O, and can wait for older transactions. It leaves a valid existing index alone and refuses to treat an invalid or differently defined index as success. It uses a 15-second lock timeout and no overall build timeout. Check progress from a second terminal with `--status`.
+
+If an old startup build is already running, editing the migration file does not change the SQL that PostgreSQL is executing. Let a progressing build finish, or have an operator cancel that specific build and wait for its transaction to roll back before restarting with the updated code. Do not mark the migration as applied manually. The canceled ordinary build and the other changes in that migration transaction roll back together; the updated 017 can then run normally. Stopping the API while its migration worker is inside a database call may not immediately stop the database work.
+
+A canceled **concurrent** build can leave an invalid index. First use `--status` to ensure no build is still active and inspect the reported index definition. If the leftover is the expected failed optional HNSW index, remove that index outside a transaction using a database SQL client, then rerun `--build`:
+
+```sql
+DROP INDEX CONCURRENTLY public.idx_papers_embedding_hnsw;
+```
+
+Do not drop an active or valid index as a recovery shortcut. See [PostgreSQL's concurrent-index documentation](https://www.postgresql.org/docs/current/sql-createindex.html#SQL-CREATEINDEX-CONCURRENTLY) and [pgvector's indexing guidance](https://github.com/pgvector/pgvector#indexing) for build behavior and resource considerations.
 
 Supported task insertion creates its dispatch record in the same transaction. Workers poll persistent dispatch, claim with an instance ID and a 60-second lease, and renew every ten seconds. A PostgreSQL session lock prevents an expired lease from being stolen while its worker is still running. Shutdown drains handlers; forced cancellation retains the lock until process exit because cancelling an async wrapper cannot stop an inference thread.
 

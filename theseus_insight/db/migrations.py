@@ -57,7 +57,7 @@ class MigrationRunner:
             (14, "014_interest_short_labels.sql", "Add short labels for profile interests"),
             (15, "015_profile_star_map.sql", "Add cached star map points per profile"),
             (16, "016_profile_star_map_3d.sql", "Add Z coordinate for 3D star map"),
-            (17, "017_runtime_reliability.sql", "Durable dispatch, delivery receipts, diagnostics and search index"),
+            (17, "017_runtime_reliability.sql", "Durable dispatch, delivery receipts and diagnostics"),
             (18, "018_newsletter_quality.sql", "Newsletter evidence artifacts and coverage history"),
         ]
     

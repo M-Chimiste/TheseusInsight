@@ -62,6 +62,7 @@ COPY ./config ./config
 # Copy SQL migration scripts
 COPY ./scripts/*.sql ./sql/
 COPY ./scripts/migrate_credentials.py ./scripts/migrate_credentials.py
+COPY ./scripts/build_search_index.py ./scripts/build_search_index.py
 # main.py is inside theseus_insight directory, not in root
 # COPY main.py .
 # Add any other necessary files/folders for the backend (e.g., scripts, utils)

@@ -1,3 +1,5 @@
+from theseus_insight.inference import embed_document
+from ...services.search_service import bounded_search, embedding_model as get_search_model
 from fastapi import APIRouter, HTTPException, Query, BackgroundTasks
 from typing import Optional, List
 import json
@@ -9,24 +11,23 @@ from ..models import (
     SimilarPapersRequest, SimilarPapersResponse,
     HybridSearchRequest, HybridSearchResponse,
     ProfileAwareIngestRequest, ProfileAwareIngestResponse,
-    PaperUpdateRequest
+    PaperUpdateRequest,
+    PapersWithoutEmbeddingsResponse, EmbeddingUpdateResponse,
+    BulkEmbedStartResponse, BulkDataCheckResponse
 )
 from ...data_access import (
     PaperRepository, SettingsRepository
 )
 from ...data_access.profiles import ProfileScoreRepository
+from ..helpers.profile_filtering import (
+    merge_id_filters, parse_id_csv, parse_tag_csv, resolve_tag_profile_ids
+)
+from ..helpers.serialization import isoformat_fields
+from ...db.async_bridge import run_repo
 
 def _convert_paper_timestamps(paper_data: dict) -> dict:
     """Convert PostgreSQL datetime objects to ISO strings for API response."""
-    converted = paper_data.copy()
-    
-    # Convert date fields
-    if 'date' in converted and isinstance(converted['date'], (datetime, date)):
-        converted['date'] = converted['date'].isoformat()
-    if 'date_run' in converted and isinstance(converted['date_run'], (datetime, date)):
-        converted['date_run'] = converted['date_run'].isoformat()
-        
-    return converted
+    return isoformat_fields(paper_data, ('date', 'date_run'))
 
 router = APIRouter(prefix="/api/papers", tags=["papers"])
 
@@ -86,41 +87,25 @@ async def get_papers(
     try:
         # Parse profile filtering parameters
         profile_filter_params = {}
-        
+
         # Handle profile ID filtering
         if profile_id is not None:
             profile_filter_params['profile_ids'] = [profile_id]
         elif profile_ids is not None:
-            # Parse comma-separated profile IDs
-            try:
-                profile_filter_params['profile_ids'] = [
-                    int(id.strip()) for id in profile_ids.split(',') if id.strip()
-                ]
-            except ValueError:
-                raise HTTPException(status_code=400, detail="Invalid profile IDs format")
-        
+            # `is not None` on purpose: an explicit empty string filters to
+            # nothing (original behavior), unlike trends which ignores it.
+            profile_filter_params['profile_ids'] = (
+                parse_id_csv(profile_ids, detail="Invalid profile IDs format") or []
+            )
+
         # Handle profile tag filtering - need to resolve tags to profile IDs
         if profile_tag is not None or profile_tags is not None:
-            from ...data_access.profiles import ProfileRepository
-            
-            tags_to_search = []
-            if profile_tag:
-                tags_to_search.append(profile_tag)
-            if profile_tags:
-                tags_to_search.extend([tag.strip() for tag in profile_tags.split(',') if tag.strip()])
-            
+            tags_to_search = parse_tag_csv(profile_tag, profile_tags)
             if tags_to_search:
-                tag_profiles = ProfileRepository.get_by_tags(tags_to_search)
-                tag_profile_ids = [p['id'] for p in tag_profiles if p['is_active']]
-                
-                # Merge with existing profile IDs if any
-                existing_profile_ids = profile_filter_params.get('profile_ids', [])
-                if existing_profile_ids:
-                    # Intersection - only profiles that match both criteria
-                    profile_filter_params['profile_ids'] = list(set(existing_profile_ids) & set(tag_profile_ids))
-                else:
-                    # Union - all profiles with the specified tags
-                    profile_filter_params['profile_ids'] = tag_profile_ids
+                profile_filter_params['profile_ids'] = merge_id_filters(
+                    profile_filter_params.get('profile_ids', []),
+                    resolve_tag_profile_ids(tags_to_search),
+                )
         
         # Add profile score filtering
         if min_profile_score is not None:
@@ -343,8 +328,9 @@ async def get_papers(
                 'has_next_page': has_next_page
             }
         else:
-            # Use regular database-level pagination
-            papers_data = PaperRepository.paginate(
+            # Use regular database-level pagination (bridged off the event loop)
+            papers_data = await run_repo(
+                PaperRepository.paginate,
                 page=page,
                 page_size=page_size,
                 min_score=score,
@@ -406,6 +392,10 @@ async def get_papers(
             current_page=page, 
             nextPage=page + 1 if papers_data['has_next_page'] else None
         )
+    except HTTPException:
+        # Let intended client errors (e.g. 400 invalid profile_ids) through
+        # instead of re-wrapping them as 500s.
+        raise
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
 
@@ -537,7 +527,8 @@ async def update_paper(paper_id: int, request: PaperUpdateRequest):
         raise HTTPException(status_code=500, detail=f"Update failed: {type(e).__name__}: {str(e)}")
 
 @router.post("/similarity-search", response_model=SimilaritySearchResponse)
-async def semantic_similarity_search(request: SimilaritySearchRequest):
+@bounded_search
+def semantic_similarity_search(request: SimilaritySearchRequest):
     """
     This endpoint initiates a new task for semantic similarity search.
     It retrieves the orchestration config, initializes the embedding model,
@@ -567,16 +558,13 @@ async def semantic_similarity_search(request: SimilaritySearchRequest):
             raise HTTPException(status_code=500, detail="Embedding model config not found")
         
         # Initialize the embedding model
-        from ...inference import SentenceTransformerInference
-        embedding_model = SentenceTransformerInference(
-            embedding_model_config['model_name'], 
-            remote_code=embedding_model_config.get('trust_remote_code', False)
-        )
+        embedding_model = get_search_model(embedding_model_config)
         
         # Perform similarity search
         similar_papers = PaperRepository.semantic_search(
             query_text=request.query_text,
             embedding_model=embedding_model,
+            embedding_model_name=embedding_model_config["model_name"],
             limit=request.limit,
             similarity_threshold=request.similarity_threshold,
         )
@@ -608,7 +596,8 @@ async def semantic_similarity_search(request: SimilaritySearchRequest):
         raise HTTPException(status_code=500, detail=str(e))
 
 @router.post("/hybrid-search", response_model=HybridSearchResponse)
-async def hybrid_search_papers(request: HybridSearchRequest):
+@bounded_search
+def hybrid_search_papers(request: HybridSearchRequest):
     """
     Initiates a hybrid search for papers based on semantic and keyword weights.
 
@@ -649,16 +638,17 @@ async def hybrid_search_papers(request: HybridSearchRequest):
             raise HTTPException(status_code=500, detail="Embedding model config not found")
         
         # Initialize the embedding model
-        from ...inference import SentenceTransformerInference
-        embedding_model = SentenceTransformerInference(
-            embedding_model_config['model_name'], 
-            remote_code=embedding_model_config.get('trust_remote_code', False)
-        )
+        embedding_model = get_search_model(embedding_model_config) if request.semantic_weight else None
         
         # Perform hybrid search
         search_results = PaperRepository.hybrid_search(
             query_text=request.query_text,
             embedding_model=embedding_model,
+            embedding_model_name=embedding_model_config["model_name"],
+            profile_ids=request.profile_ids,
+            min_profile_score=request.min_profile_score,
+            max_profile_score=request.max_profile_score,
+            profile_related=request.profile_related,
             page=request.page,
             page_size=request.page_size,
             semantic_weight=request.semantic_weight,
@@ -679,7 +669,8 @@ async def hybrid_search_papers(request: HybridSearchRequest):
                 score=converted_p['score'], date=converted_p['date'], url=converted_p['url'],
                 date_run=converted_p['date_run'], rationale=converted_p['rationale'],
                 related=converted_p['related'], cosine_similarity=converted_p['cosine_similarity'],
-                embedding_model=converted_p['embedding_model'],
+                embedding_model=converted_p.get('embedding_model') or 'pending',
+                profile_score=converted_p.get('profile_score'),
                 semantic_score=converted_p.get('semantic_score'),
                 keyword_score=converted_p.get('keyword_score'),
                 hybrid_score=converted_p.get('hybrid_score'),
@@ -691,6 +682,7 @@ async def hybrid_search_papers(request: HybridSearchRequest):
             query_text=request.query_text,
             results=results,
             total_results=search_results['total_items'],
+            candidate_limit=search_results['candidate_limit'],
             total_pages=search_results['total_pages'],
             current_page=search_results['current_page'],
             semantic_weight=request.semantic_weight,
@@ -711,7 +703,7 @@ async def hybrid_search_papers(request: HybridSearchRequest):
         traceback.print_exc()
         raise HTTPException(status_code=500, detail=f"Internal server error: {str(e)}")
 
-@router.get("/without-embeddings")
+@router.get("/without-embeddings", response_model=PapersWithoutEmbeddingsResponse)
 async def get_papers_without_embeddings():
     """
     Retrieves a list of papers without embeddings.
@@ -742,7 +734,7 @@ async def get_papers_without_embeddings():
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
 
-@router.post("/{paper_id}/update-embedding")
+@router.post("/{paper_id}/update-embedding", response_model=EmbeddingUpdateResponse)
 async def update_paper_embedding(paper_id: int):
     """
     Generates and updates an embedding for a specific paper.
@@ -780,21 +772,17 @@ async def update_paper_embedding(paper_id: int):
             raise HTTPException(status_code=500, detail="Embedding model config not found")
         
         # Initialize the embedding model
-        from ...inference import SentenceTransformerInference
-        embedding_model = SentenceTransformerInference(
-            embedding_model_config['model_name'], 
-            remote_code=embedding_model_config.get('trust_remote_code', False)
-        )
+        embedding_model = get_search_model(embedding_model_config)
         
         # Generate embedding for the paper's abstract
-        embedding = embedding_model.invoke(paper['abstract'])
+        embedding = embed_document(embedding_model, paper['abstract'], paper.get('title'))
         if hasattr(embedding, 'tolist'):
             embedding = embedding.tolist()
         elif not isinstance(embedding, list):
             embedding = list(embedding)
         
         # Update the paper with the new embedding
-        PaperRepository.update_embedding(paper_id, embedding)
+        PaperRepository.update_embedding(paper_id, embedding, embedding_model=embedding_model_config["model_name"])
         
         return {"message": "Embedding updated successfully", "updated": True}
         
@@ -802,7 +790,8 @@ async def update_paper_embedding(paper_id: int):
         raise HTTPException(status_code=500, detail=str(e))
 
 @router.get("/{paper_id}/similar", response_model=SimilarPapersResponse)
-async def find_similar_papers_to_existing(
+@bounded_search
+def find_similar_papers_to_existing(
     paper_id: int,
     limit: int = Query(10, gt=0, le=200, description="Maximum number of similar papers to return"),
     similarity_threshold: float = Query(0.7, ge=0.0, le=1.0, description="Minimum similarity score (0-1)")
@@ -1043,7 +1032,7 @@ async def start_profile_aware_ingest(
         logger.error(f"❌ Error in profile-aware ingestion: {str(e)}", exc_info=True)
         raise HTTPException(status_code=500, detail=f"Failed to start profile-aware ingestion: {str(e)}")
 
-@router.post("/bulk-embed")
+@router.post("/bulk-embed", response_model=BulkEmbedStartResponse)
 async def start_bulk_embed(request: dict):
     """
     Start a bulk paper embedding task without profile scoring.
@@ -1114,7 +1103,7 @@ async def start_bulk_embed(request: dict):
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Failed to start bulk embedding: {str(e)}")
 
-@router.get("/check-existing-bulk-data")
+@router.get("/check-existing-bulk-data", response_model=BulkDataCheckResponse)
 async def check_existing_bulk_data(start_date: str, end_date: str):
     """
     Check if bulk data already exists for the specified date range.
@@ -1152,4 +1141,4 @@ async def check_existing_bulk_data(start_date: str, end_date: str):
     except HTTPException:
         raise
     except Exception as e:
-        raise HTTPException(status_code=500, detail=f"Failed to check existing data: {str(e)}") 
+        raise HTTPException(status_code=500, detail=f"Failed to check existing data: {str(e)}")

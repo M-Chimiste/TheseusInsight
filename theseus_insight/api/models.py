@@ -89,6 +89,13 @@ class ModelConfig(BaseModel):
 
     # Any other model-specific parameters can be added here or in a Dict[str, Any]
 
+class EmbeddingModelConfig(ModelConfig):
+    revision: Optional[str] = Field(None, pattern=r"^[0-9a-f]{40}$", description="Immutable Hugging Face model commit")
+    max_seq_length: Optional[int] = Field(None, ge=1, le=8192, description="Embedding input token limit, including instructions")
+    device: Optional[str] = Field(None, pattern=r"^(auto|cuda|mps|cpu)$")
+    dtype: Optional[str] = Field(None, pattern=r"^(auto|float32|bfloat16)$")
+
+
 class TTSModelConfig(BaseModel):
     tts_provider: str
     tts_model_name: str
@@ -119,7 +126,7 @@ class MindMapConfig(BaseModel):
     max_nodes_per_order: int = Field(20, ge=5, le=50, description="Maximum number of nodes to expand from each paper in multi-order expansion")
 
 class OrchestrationConfig(BaseModel):
-    embedding_model: ModelConfig = Field(..., example={"model_name": "Alibaba-NLP/gte-modernbert-base", "model_type": "sentence-transformers", "trust_remote_code": True})
+    embedding_model: EmbeddingModelConfig = Field(..., example={"model_name": "google/embeddinggemma-2", "model_type": "sentence-transformers", "trust_remote_code": False, "revision": "914f7f89142e33e77833254d9c9b90c3cef7303b", "max_seq_length": 8192})
     judge_model: ModelConfig = Field(..., example={"model_name": "phi4-mini:3.8b-q8_0", "model_type": "ollama", "max_new_tokens": 512, "temperature": 0.1, "num_ctx": 4096})
     content_extraction_model: ModelConfig = Field(..., example={"model_name": "gemma3:27b-it-qat", "model_type": "ollama", "max_new_tokens": 4096, "temperature": 0.1, "num_ctx": 131072})
     newsletter_sections_model: ModelConfig = Field(..., example={"model_name": "gemma3:27b-it-qat", "model_type": "ollama", "max_new_tokens": 4096, "temperature": 0.1, "num_ctx": 131072})
@@ -357,6 +364,10 @@ class SimilarPapersResponse(BaseModel):
     total_similar: int
 
 class HybridSearchRequest(BaseModel):
+    profile_ids: Optional[List[int]] = None
+    min_profile_score: Optional[float] = Field(None, ge=0, le=10)
+    max_profile_score: Optional[float] = Field(None, ge=0, le=10)
+    profile_related: Optional[bool] = None
     query_text: str = Field(..., description="Search query text")
     page: int = Field(1, gt=0, description="Page number")
     page_size: int = Field(10, gt=0, le=100, description="Number of results per page")
@@ -369,6 +380,8 @@ class HybridSearchRequest(BaseModel):
     to_date: Optional[str] = Field(None, description="End date filter (YYYY-MM-DD)")
 
 class HybridSearchResponse(BaseModel):
+    candidate_limit: int = 500
+    count_scope: str = "retrieved_candidates"
     query_text: str
     results: List[PaperApiResponse]
     total_results: int
@@ -764,7 +777,8 @@ class PerformanceConfig(BaseModel):
     clustering_batch_size: int = Field(default=50000, ge=1000, le=1000000, description="Batch size for clustering operations")
     
     # Embedding & Vector Operations
-    embedding_batch_size: int = Field(default=512, ge=32, le=2048, description="Embedding batch size")
+    embedding_batch_size: int = Field(default=512, ge=32, le=2048, description="Embedding batch size (used when auto-tuning is disabled)")
+    auto_tune_batch_size: bool = Field(default=True, description="Auto-tune embedding batch size for the hardware on first run")
     vector_processing_workers: int = Field(default=8, ge=1, le=64, description="Workers for vector processing")
     
     # Memory Management
@@ -784,6 +798,7 @@ class PerformanceConfig(BaseModel):
                 "hdbscan_n_jobs": -1,
                 "clustering_batch_size": 100000,
                 "embedding_batch_size": 1024,
+                "auto_tune_batch_size": True,
                 "vector_processing_workers": 16,
                 "enable_memory_mapping": True,
                 "cache_embeddings": True,
@@ -1126,3 +1141,131 @@ class TimelineDataResponse(BaseModel):
         description="Available zoom levels for this data"
     )
     total_topics: int = Field(..., description="Total topics returned")
+
+
+# ---------------------------------------------------------------------------
+# Generic operation responses (added in refactor B7 to complete response_model
+# coverage — these unblock OpenAPI->TypeScript codegen on the frontend).
+# ---------------------------------------------------------------------------
+
+class MessageResponse(BaseModel):
+    """Simple message acknowledgement."""
+    message: str
+
+
+class StatusMessageResponse(BaseModel):
+    """Status acknowledgement with optional detail message."""
+    status: str
+    message: Optional[str] = None
+
+
+class TaskQueuedResponse(BaseModel):
+    """Returned when a background task has been queued."""
+    task_id: str
+    message: str
+
+
+class CleanupHungJobsResponse(BaseModel):
+    cleaned_jobs: List[str]
+    count: int
+
+
+class ActiveTasksResponse(BaseModel):
+    active_tasks: List[Dict[str, Any]]
+
+
+class CompletedTasksResponse(BaseModel):
+    completed_tasks: List[Dict[str, Any]]
+
+
+class EmbeddingUpdateResponse(BaseModel):
+    message: str
+    updated: bool
+
+
+class PapersWithoutEmbeddingsResponse(BaseModel):
+    papers: List[Dict[str, Any]]
+    count: int
+
+
+class BulkEmbedStartResponse(BaseModel):
+    task_id: str
+    message: str
+    estimated_papers: int
+    status: str
+
+
+class BulkDataCheckResponse(BaseModel):
+    paper_count: int
+    embedded_count: int
+    missing_embeddings: int
+    start_date: str
+    end_date: str
+    has_all_embeddings: bool
+
+
+# --- Bulk-operations request/response models (moved from the router in B7) ---
+class HarvestJudgeRequest(BaseModel):
+    date_from: str = Field(..., description="Start date in YYYY-MM-DD format")
+    date_to: str = Field(..., description="End date in YYYY-MM-DD format")
+    top_n: int = Field(5, description="Number of top papers to select")
+    cosine_threshold: float = Field(0.5, description="Cosine similarity threshold")
+    update_existing: bool = Field(False, description="Whether to update existing papers")
+    batch_size: int = Field(100, description="Batch size for processing")
+    max_workers: int = Field(10, description="Maximum number of workers")
+    rate_limit_requests: int = Field(5, description="Rate limit requests per second")
+    
+class BulkJudgeRequest(BaseModel):
+    # Profile selection
+    profile_ids: Optional[List[str]] = Field(None, description="List of profile IDs to judge")
+    all_profiles: bool = Field(False, description="Judge all profiles")
+
+    # Paper filtering
+    limit: Optional[int] = Field(None, description="Limit number of papers to judge")
+    start_date: Optional[str] = Field(None, description="Start date for papers")
+    end_date: Optional[str] = Field(None, description="End date for papers")
+    use_profile_arxiv_filters: bool = Field(True, description="Use arXiv category filters from selected profiles (if available)")
+
+    # Multi-server configuration
+    use_multi_server: bool = Field(False, description="Use multiple Ollama servers for distributed processing")
+    server_ids: Optional[List[int]] = Field(None, description="Specific server IDs to use (if not provided, uses all enabled servers)")
+    request_timeout_sec: Optional[int] = Field(None, description="Request timeout in seconds (uses global default if not provided)")
+    max_retries: Optional[int] = Field(None, description="Max retries per error type (uses global default if not provided)")
+
+    # Scheduler and job management
+    suspend_scheduled_tasks: bool = Field(True, description="Suspend background scheduled tasks during bulk job")
+    overwrite_existing: bool = Field(False, description="Overwrite existing scores instead of skipping")
+
+    # Processing configuration
+    batch_size: int = Field(100, description="Batch size for processing")
+    
+class BackfillEmbeddingsRequest(BaseModel):
+    limit: Optional[int] = Field(None, description="Limit number of papers to process")
+    batch_size: int = Field(100, description="Batch size for processing")
+    start_date: Optional[str] = Field(None, description="Start date for papers")
+    end_date: Optional[str] = Field(None, description="End date for papers")
+    
+class BackfillKeywordsRequest(BaseModel):
+    limit: Optional[int] = Field(None, description="Limit number of papers to process")
+    batch_size: int = Field(100, description="Batch size for processing")
+    start_date: Optional[str] = Field(None, description="Start date for papers")
+    end_date: Optional[str] = Field(None, description="End date for papers")
+
+# Response models
+class JobStartResponse(BaseModel):
+    job_id: UUID
+    job_type: str
+    status: str
+    message: str
+    
+class JobStatusResponse(BaseModel):
+    job_id: UUID
+    job_type: str
+    status: str
+    progress_current: int
+    progress_total: Optional[int]
+    progress_percent: float
+    error_message: Optional[str]
+    started_at: Optional[datetime]
+    completed_at: Optional[datetime]
+    last_checkpoint_at: Optional[datetime]

@@ -35,6 +35,11 @@ from ...data_access import (
     ProfilePaperInterestsRepository, ProfileInterestMetricsRepository, ProfileInterestsRepository
 )
 from ..tasks import task_manager, TaskStatus
+from ..helpers.profile_filtering import (
+    merge_id_filters, parse_id_csv, parse_tag_csv, resolve_tag_profile_ids
+)
+from ..helpers.serialization import isoformat_fields
+from ...db.async_bridge import run_repo
 from ...prompt.system_prompts import TRENDS_LEGEND_LABEL_SYSTEM_PROMPT
 from LLMFactory import LLMModelFactory
 
@@ -68,15 +73,7 @@ def _get_profile_timeline_data(
 
 def _convert_timestamps(data: dict) -> dict:
     """Convert PostgreSQL datetime objects to ISO strings for API response."""
-    converted = data.copy()
-    
-    # Convert timestamp fields
-    for field in ['created_at', 'updated_at', 'period_start', 'period_end']:
-        if field in converted and converted[field] is not None:
-            if isinstance(converted[field], (datetime, date)):
-                converted[field] = converted[field].isoformat()
-    
-    return converted
+    return isoformat_fields(data, ('created_at', 'updated_at', 'period_start', 'period_end'))
 
 
 def _format_topic_response(topic_data: dict) -> TopicApiResponse:
@@ -176,40 +173,27 @@ async def get_trending_topics(
             raise HTTPException(status_code=400, detail="Invalid duration_months. Must be 1, 3, 6, 12, or 24")
         
         # Handle profile filtering
-        resolved_profile_ids = None
-        
-        # Parse profile_ids from comma-separated string
-        if profile_ids:
-            try:
-                resolved_profile_ids = [int(pid.strip()) for pid in profile_ids.split(',')]
-            except ValueError:
-                raise HTTPException(status_code=400, detail="Invalid profile_ids format. Must be comma-separated integers.")
-        
+        resolved_profile_ids = parse_id_csv(
+            profile_ids,
+            detail="Invalid profile_ids format. Must be comma-separated integers.",
+            skip_blank=False,  # original raised 400 on blank segments like "1,"
+        )
+
         # Handle tag-based profile filtering
         if profile_tag or profile_tags:
-            tag_list = []
-            if profile_tag:
-                tag_list.append(profile_tag)
-            if profile_tags:
-                tag_list.extend([tag.strip() for tag in profile_tags.split(',')])
-            
-            # Get profiles with these tags
-            profiles_with_tags = ProfileRepository.get_by_tags(tag_list)
-            tag_based_profile_ids = [p['id'] for p in profiles_with_tags]
-            
-            # Combine with explicit profile IDs if provided
-            if resolved_profile_ids:
-                resolved_profile_ids = list(set(resolved_profile_ids) & set(tag_based_profile_ids))
-            else:
-                resolved_profile_ids = tag_based_profile_ids
+            tag_list = parse_tag_csv(profile_tag, profile_tags)
+            resolved_profile_ids = merge_id_filters(
+                resolved_profile_ids, resolve_tag_profile_ids(tag_list)
+            )
         
         # Get dashboard data using the requested period type (which may be aggregated from weekly data)
-        dashboard_data = TrendsRepository.get_dashboard_data(
-            limit=limit, 
+        dashboard_data = await run_repo(
+            TrendsRepository.get_dashboard_data,
+            limit=limit,
             period_type=period_type,
             duration_months=duration_months,
             profile_id=profile_id,
-            profile_ids=resolved_profile_ids
+            profile_ids=resolved_profile_ids,
         )
         
         # Format topics for response
@@ -233,7 +217,11 @@ async def get_trending_topics(
             period_type=period_type,
             duration_months=duration_months
         )
-        
+
+    except HTTPException:
+        # Let intended client errors (e.g. 400 invalid profile_ids) through
+        # instead of re-wrapping them as 500s.
+        raise
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Failed to get trending topics: {str(e)}")
 
@@ -307,29 +295,24 @@ async def get_timeline_data(
             )
 
         # Parse profile_ids if provided
-        parsed_profile_ids: Optional[List[int]] = None
-        if profile_ids:
-            try:
-                parsed_profile_ids = [int(pid.strip()) for pid in profile_ids.split(",") if pid.strip()]
-            except ValueError:
-                raise HTTPException(status_code=400, detail="Invalid profile_ids format. Use comma-separated integers.")
+        parsed_profile_ids = parse_id_csv(
+            profile_ids, detail="Invalid profile_ids format. Use comma-separated integers."
+        )
 
         # Parse topic_ids if provided
-        parsed_ids: Optional[List[int]] = None
-        if topic_ids:
-            try:
-                parsed_ids = [int(tid.strip()) for tid in topic_ids.split(",") if tid.strip()]
-            except ValueError:
-                raise HTTPException(status_code=400, detail="Invalid topic_ids format. Use comma-separated integers.")
+        parsed_ids = parse_id_csv(
+            topic_ids, detail="Invalid topic_ids format. Use comma-separated integers."
+        )
 
         # If no IDs specified, get top trending items based on source
         if not parsed_ids:
             if source == "profile_interests" and parsed_profile_ids:
                 # Get interests from profile_interest_metrics for specified profiles
-                dashboard_data = ProfileInterestMetricsRepository.get_dashboard_data(
+                dashboard_data = await run_repo(
+                    ProfileInterestMetricsRepository.get_dashboard_data,
                     profile_ids=parsed_profile_ids,
                     limit=limit,
-                    period_type=period_type if period_type != "year" else "quarter"
+                    period_type=period_type if period_type != "year" else "quarter",
                 )
                 parsed_ids = [i["profile_interest_id"] for i in dashboard_data.get("trending_interests", [])]
             elif source == "research_interests":
@@ -337,10 +320,11 @@ async def get_timeline_data(
                 interests = ResearchInterestsRepository.get_all()
                 parsed_ids = [i["id"] for i in interests[:limit]]
             else:
-                trending = TopicMetricsRepository.get_trending_topics(
+                trending = await run_repo(
+                    TopicMetricsRepository.get_trending_topics,
                     period_type=period_type if period_type != "year" else "quarter",
                     limit=limit,
-                    min_doc_count=1
+                    min_doc_count=1,
                 )
                 parsed_ids = [t["topic_id"] for t in trending]
 
@@ -367,7 +351,8 @@ async def get_timeline_data(
         # Use appropriate repository based on source
         if source == "profile_interests":
             # Use new profile-aware metrics
-            timeline_data = _get_profile_timeline_data(
+            timeline_data = await run_repo(
+                _get_profile_timeline_data,
                 interest_ids=parsed_ids,
                 period_type=effective_period_type,
                 start_date=parsed_start_date,
@@ -376,7 +361,8 @@ async def get_timeline_data(
                 include_key_papers=include_key_papers
             )
         elif source == "research_interests":
-            timeline_data = ResearchInterestMetricsRepository.get_timeline_with_papers(
+            timeline_data = await run_repo(
+                ResearchInterestMetricsRepository.get_timeline_with_papers,
                 interest_ids=parsed_ids,
                 period_type=effective_period_type,
                 start_date=parsed_start_date,
@@ -385,7 +371,8 @@ async def get_timeline_data(
                 include_key_papers=include_key_papers
             )
         else:
-            timeline_data = TopicMetricsRepository.get_timeline_with_papers(
+            timeline_data = await run_repo(
+                TopicMetricsRepository.get_timeline_with_papers,
                 topic_ids=parsed_ids,
                 period_type=effective_period_type,
                 start_date=parsed_start_date,
@@ -514,6 +501,7 @@ async def get_system_info() -> SystemInfoResponse:
             hdbscan_n_jobs=min(cpu_count_logical, 24),  # HDBSCAN parallelization
             clustering_batch_size=min(100000, int(memory_total_gb * 10000)),  # Scale with memory
             embedding_batch_size=min(2048, max(256, int(memory_total_gb * 20))),  # Scale embedding batch
+            auto_tune_batch_size=True,
             vector_processing_workers=min(cpu_count_logical, 16),
             enable_memory_mapping=True,
             cache_embeddings=memory_total_gb > 32,  # Enable caching for high-memory systems
@@ -539,9 +527,8 @@ async def get_system_info() -> SystemInfoResponse:
 async def get_performance_config() -> PerformanceConfig:
     """Get current performance configuration."""
     try:
-        config_json = SettingsRepository.get("performance_config")
-        if config_json:
-            config_dict = json.loads(config_json)
+        config_dict = SettingsRepository.get_performance_config()
+        if config_dict:
             return PerformanceConfig(**config_dict)
         else:
             # Return system-recommended defaults

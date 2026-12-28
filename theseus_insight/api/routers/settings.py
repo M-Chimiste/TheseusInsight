@@ -6,13 +6,16 @@ import os
 from ..models import (
     OrchestrationConfig, ArxivCategoriesConfig, ModelProvider,
     ResearchInterests, EmailRecipients, VisualizerSettings,
-    ModelConfig, TTSModelConfig, ResearchAgentModelConfigApi,
+    EmbeddingModelConfig, ModelConfig, TTSModelConfig, ResearchAgentModelConfigApi,
     MindMapConfig
 )
 from ..dependencies import CREDENTIAL_KEYS
+from ...inference.embeddings import DEFAULT_EMBEDDING_CONFIG
 from ...utils.path_resolver import get_config_path, config_file_exists
 from ... import theseus_insight as ti_module
 from ...data_access import SettingsRepository
+
+from ..models import StatusMessageResponse
 
 router = APIRouter(prefix="/api/settings", tags=["settings"])
 
@@ -44,7 +47,7 @@ async def get_orchestration_config_api():
                     loaded_config_data = json.load(f)
         
         # Define comprehensive defaults that Pydantic models expect
-        default_embedding_model = ModelConfig(model_name='Alibaba-NLP/gte-modernbert-base', model_type='sentence-transformers', trust_remote_code=True)
+        default_embedding_model = EmbeddingModelConfig(**DEFAULT_EMBEDDING_CONFIG)
         default_judge_model = ModelConfig(model_name='phi4-mini:3.8b-q8_0', model_type='ollama', max_new_tokens=512, temperature=0.1, num_ctx=4096)
         default_content_extraction_model = ModelConfig(model_name='gemma3:27b-it-qat', model_type='ollama', max_new_tokens=4096, temperature=0.1, num_ctx=131072)
         default_newsletter_sections_model = ModelConfig(model_name='gemma3:27b-it-qat', model_type='ollama', max_new_tokens=4096, temperature=0.1, num_ctx=131072)
@@ -108,7 +111,7 @@ async def get_orchestration_config_api():
             research_agent_model_config_data['answer_generator_model'] = default_research_agent_config.answer_generator_model
 
         final_config = OrchestrationConfig(
-            embedding_model=ModelConfig(**embedding_model_data),
+            embedding_model=EmbeddingModelConfig(**embedding_model_data),
             judge_model=ModelConfig(**judge_model_data),
             content_extraction_model=ModelConfig(**content_extraction_model_data),
             newsletter_sections_model=ModelConfig(**newsletter_sections_model_data),
@@ -290,7 +293,7 @@ async def get_email_recipients():
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
 
-@router.put("/email-recipients")
+@router.put("/email-recipients", response_model=StatusMessageResponse)
 async def update_email_recipients(data: EmailRecipients):
     """
     Updates the email recipients list.
@@ -342,7 +345,7 @@ async def get_visualizer_settings():
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
 
-@router.post("/send-test-email")
+@router.post("/send-test-email", response_model=StatusMessageResponse)
 async def send_test_email():
     """
     Sends a test email to the email address in GMAIL_SENDER_ADDRESS environment variable.
@@ -398,62 +401,38 @@ async def send_test_email():
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
 
-@router.get("/credentials")
+@router.get("/credentials", response_model=Dict[str, dict])
 async def get_credentials():
-    """
-    Retrieves the API credentials from the database or environment.
+    from ...db.async_bridge import run_repo
+    def read_status():
+        return {key: {"configured": bool(SettingsRepository.get(key) or os.getenv(key)),
+                      "value": (SettingsRepository.get(key) or os.getenv(key, "")) if key == "OLLAMA_URL" else ""}
+                for key in CREDENTIAL_KEYS}
+    return await run_repo(read_status)
 
-    This endpoint fetches the API credentials from the database or environment.
-    It returns the credentials as a dictionary.
 
-    Returns:
-        dict: A dictionary containing the API credentials.
-
-    Raises:
-        HTTPException: If an error occurs while fetching the API credentials.
-    """
-    try:
-        creds = {}
-        for key in CREDENTIAL_KEYS:
-            if key == "OLLAMA_URL":
-                val = SettingsRepository.get(key) or os.getenv(key, "")
-            else:
-                # Secret helpers not implemented yet; keep env fallback
-                val = SettingsRepository.get(key) or os.getenv(key, "")
-            creds[key] = val
-        return creds
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
-
-@router.put("/credentials")
+@router.put("/credentials", response_model=StatusMessageResponse)
 async def update_credentials(data: Dict[str, str]):
-    """
-    Updates the API credentials in the database and environment.
+    from ...db.async_bridge import run_repo
+    # Empty fields mean unchanged; clearing is explicit through DELETE.
+    for key, value in data.items():
+        if key not in CREDENTIAL_KEYS or not value:
+            continue
+        setter = SettingsRepository.set if key == "OLLAMA_URL" else SettingsRepository.set_secret_setting
+        await run_repo(setter, key, value)
+        os.environ[key] = value
+        if hasattr(ti_module, key):
+            setattr(ti_module, key, value)
+    return {"status": "success"}
 
-    This endpoint updates the API credentials in the database and environment.
-    It returns a success message if the credentials are updated successfully.
 
-    Args:
-        data (Dict[str, str]): A dictionary containing the API credentials to update.
-
-    Returns:
-        dict: A dictionary containing the status and message of the update operation.
-
-    Raises:
-        HTTPException: If an error occurs while updating the API credentials.
-    """
-    try:
-        for key, value in data.items():
-            if key not in CREDENTIAL_KEYS:
-                continue
-            if key == "OLLAMA_URL":
-                SettingsRepository.set(key, value)
-            else:
-                # Secret helpers not implemented yet; keep env fallback
-                SettingsRepository.set(key, value)
-            os.environ[key] = value
-            if hasattr(ti_module, key):
-                setattr(ti_module, key, value)
-        return {"status": "success"}
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e)) 
+@router.delete("/credentials/{key}", response_model=StatusMessageResponse)
+async def delete_credential(key: str):
+    from ...db.async_bridge import run_repo
+    if key not in CREDENTIAL_KEYS:
+        raise HTTPException(status_code=404, detail="Unknown credential")
+    await run_repo(SettingsRepository.delete, key)
+    os.environ.pop(key, None)
+    if hasattr(ti_module, key):
+        setattr(ti_module, key, "")
+    return {"status": "success"}

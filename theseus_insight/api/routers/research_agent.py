@@ -148,178 +148,16 @@ def _convert_datetime_to_string(value):
         return value.isoformat()
     return value
 
+# _serialize_paper_info moved to api/helpers/serialization.py (B7);
+# alias keeps the many internal call sites unchanged.
+from ..helpers.serialization import serialize_research_object as _serialize_paper_info
+
 # Global dictionaries for tracking research tasks and results
 # These are used by the workflow and websockets for real-time progress updates
 research_tasks: Dict[str, Dict[str, Any]] = {}
 task_results: Dict[str, Dict[str, Any]] = {}
 
 
-def _serialize_paper_info(obj, visited=None):
-    """
-    Convert PaperInfo objects and other non-serializable objects to dictionaries.
-    
-    Args:
-        obj: Object to serialize (could be PaperInfo, list, dict, etc.)
-        visited: Set of object IDs already visited (for cycle detection)
-        
-    Returns:
-        JSON-serializable version of the object
-    """
-    from ...research_agent.tools.deduplication import PaperInfo
-    from ...research_agent.orchestrator import OrchestrationResult
-    from ...research_agent.synthesis_agent import SynthesisResult, SynthesisMetadata, ConflictIdentification
-    from ...research_agent.agent_manager import AgentResult
-    from ...research_agent.question_generator import GeneratedQuestion
-    from types import MappingProxyType
-    import datetime
-    import uuid
-    import inspect
-    from dataclasses import is_dataclass, asdict
-    
-    # Initialize visited set for cycle detection
-    if visited is None:
-        visited = set()
-    
-    # Check for circular references
-    obj_id = id(obj)
-    if obj_id in visited:
-        # Return a placeholder for circular references
-        return f"<circular-reference: {type(obj).__name__}>"
-    
-    try:
-        # Handle property descriptors and other descriptors - skip them
-        if inspect.isdatadescriptor(obj) or inspect.isgetsetdescriptor(obj) or inspect.ismethoddescriptor(obj):
-            return f"<descriptor: {type(obj).__name__}>"
-        
-        # Special handling for OrchestrationResult to include properties
-        if isinstance(obj, OrchestrationResult):
-            visited.add(obj_id)
-            result = {
-                'original_question': obj.original_question,
-                'final_answer': obj.final_answer,
-                'generation_summary': obj.generation_summary,
-                'generated_questions': _serialize_paper_info([{
-                    'agent_id': q.agent_id,
-                    'agent_type': q.agent_type.value,
-                    'question': q.question,
-                    'specialization_focus': q.specialization_focus,
-                    'search_strategy': q.search_strategy
-                } for q in obj.generated_questions], visited),
-                'question_generation_success': obj.question_generation_success,
-                'agent_results': _serialize_paper_info([{
-                    'agent_id': r.agent_id,
-                    'agent_type': r.agent_type.value,
-                    'question': r.question,
-                    'response': r.response,
-                    'sources_gathered': _serialize_paper_info(r.sources_gathered, visited),
-                    'execution_time': r.execution_time,
-                    'success': r.success,
-                    'error_message': r.error_message,
-                    'metadata': _serialize_paper_info(r.metadata, visited)
-                } for r in obj.agent_results], visited),
-                'successful_agents': obj.successful_agents,
-                'failed_agents': obj.failed_agents,
-                'execution_time': obj.execution_time,
-                'success': obj.success,
-                'error_message': obj.error_message,
-                # Include properties
-                'statistics': _serialize_paper_info(obj.statistics, visited),
-                'sub_queries': _serialize_paper_info(obj.sub_queries, visited),
-                'sources_gathered': _serialize_paper_info(obj.sources_gathered, visited),
-                'judged_sources': _serialize_paper_info(obj.judged_sources, visited),
-                'evidence': _serialize_paper_info(obj.evidence, visited),
-                'compressed_notes': obj.compressed_notes,
-                'workflow_messages': _serialize_paper_info(obj.workflow_messages, visited)
-            }
-            visited.discard(obj_id)
-            return result
-        elif isinstance(obj, PaperInfo):
-            visited.add(obj_id)
-            result = {
-                'paper_id': obj.paper_id,
-                'title': obj.title,
-                'abstract': obj.abstract,
-                'url': obj.url,
-                'source': obj.source,
-                'raw_data': _serialize_paper_info(obj.raw_data, visited)  # Recursively serialize raw_data
-            }
-            visited.discard(obj_id)
-            return result
-        elif isinstance(obj, MappingProxyType):
-            visited.add(obj_id)
-            # Convert mappingproxy to regular dict
-            result = {key: _serialize_paper_info(value, visited) for key, value in obj.items()}
-            visited.discard(obj_id)
-            return result
-        elif isinstance(obj, (datetime.datetime, datetime.date)):
-            # Convert datetime objects to ISO format strings
-            return obj.isoformat()
-        elif isinstance(obj, uuid.UUID):
-            # Convert UUID objects to strings
-            return str(obj)
-        elif isinstance(obj, set):
-            visited.add(obj_id)
-            # Convert sets to lists
-            result = [_serialize_paper_info(item, visited) for item in obj]
-            visited.discard(obj_id)
-            return result
-        elif isinstance(obj, tuple):
-            visited.add(obj_id)
-            # Convert tuples to lists
-            result = [_serialize_paper_info(item, visited) for item in obj]
-            visited.discard(obj_id)
-            return result
-        elif isinstance(obj, list):
-            visited.add(obj_id)
-            result = [_serialize_paper_info(item, visited) for item in obj]
-            visited.discard(obj_id)
-            return result
-        elif isinstance(obj, dict):
-            visited.add(obj_id)
-            result = {key: _serialize_paper_info(value, visited) for key, value in obj.items()}
-            visited.discard(obj_id)
-            return result
-        elif is_dataclass(obj) and not isinstance(obj, type):
-            # Generic dataclass handler - convert to dict and recursively serialize
-            visited.add(obj_id)
-            try:
-                obj_dict = asdict(obj)
-                result = _serialize_paper_info(obj_dict, visited)
-            except (TypeError, ValueError) as e:
-                # If asdict fails (e.g., due to non-serializable fields), fall back to __dict__
-                logger.warning(f"asdict failed for dataclass {type(obj).__name__}: {e}")
-                obj_dict = {}
-                for key, value in obj.__dict__.items():
-                    if not key.startswith('_') and not callable(value):
-                        obj_dict[key] = value
-                result = _serialize_paper_info(obj_dict, visited)
-            visited.discard(obj_id)
-            return result
-        elif hasattr(obj, '__dict__'):
-            visited.add(obj_id)
-            # For other objects with __dict__, convert to dict
-            # Filter out methods and descriptors
-            obj_dict = {}
-            for key, value in obj.__dict__.items():
-                # Skip private attributes and methods
-                if not key.startswith('_') and not callable(value):
-                    obj_dict[key] = value
-            result = _serialize_paper_info(obj_dict, visited)
-            visited.discard(obj_id)
-            return result
-        # Handle callable objects by returning their name, preventing serialization errors
-        elif callable(obj):
-            return f"<callable: {getattr(obj, '__name__', 'unnamed')}>"
-        else:
-            # For primitive types (str, int, float, bool, None), return as-is
-            return obj
-    except Exception as e:
-        # Remove from visited set on error
-        if obj_id in visited:
-            visited.discard(obj_id)
-        logger.warning(f"Failed to serialize object of type {type(obj).__name__}: {e}")
-        # Return a string representation as fallback
-        return f"<non-serializable: {type(obj).__name__}>"
 
 
 def _mark_orphaned_research_tasks_as_failed():
@@ -364,7 +202,7 @@ def _mark_orphaned_research_tasks_as_failed():
 
 
 # Mark orphaned tasks as failed on startup
-_mark_orphaned_research_tasks_as_failed()
+# Recovery is explicit; importing a router must never mutate active runs.
 
 
 async def get_research_workflow() -> ResearchAgentWorkflow:
@@ -563,18 +401,6 @@ async def start_research_task(
             "progress": {"status": "Task created and queued for execution"}
         }
         
-        # Create task in general tasks table for job history
-        TaskRepository.insert_task(
-            task_id=task_id,
-            task_type=f"research-agent-{effective_mode}",
-            status="pending",
-            config_json={"mode": effective_mode, "config": request.config or {}},
-            start_time=created_at.isoformat(),
-            progress=0.0,
-            current_step="Initializing research workflow",
-            message=f"Research task created for {effective_mode}-agent mode"
-        )
-        
         # Create specific research run entry for Research Library
         ResearchRunRepository.insert_research_run(
             task_id=task_id,
@@ -583,24 +409,22 @@ async def start_research_task(
             config={"mode": effective_mode, "config": request.config or {}},
             save_to_library=request.save_to_library
         )
-        
-        # Start the research task in the background based on mode
-        if effective_mode == "multi":
-            background_tasks.add_task(
-                _run_multi_agent_research_task,
-                task_id,
-                request.research_question,
-                request.config,
-                request.save_to_library
-            )
-        else:
-            background_tasks.add_task(
-                _run_single_agent_research_task,
-                task_id,
-                request.research_question,
-                request.config,
-                request.save_to_library
-            )
+
+        # Create task in general tasks table for job history
+        TaskRepository.insert_task(
+            task_id=task_id,
+            task_type=f"research-agent-{effective_mode}",
+            status="pending",
+            config_json={"mode": effective_mode, "config": request.config or {}, "research_question": request.research_question, "save_to_library": request.save_to_library},
+            start_time=created_at.isoformat(),
+            progress=0.0,
+            current_step="Initializing research workflow",
+            message=f"Research task created for {effective_mode}-agent mode"
+        )
+
+        from ..tasks import task_manager
+        from ..task_handlers.recoverable import run_research_task
+        await task_manager.enqueue_task(run_research_task, task_id)
         
         logger.info(f"Started {effective_mode}-agent research task {task_id} for question: {request.research_question[:100]}")
         
@@ -1317,4 +1141,4 @@ async def health_check() -> Dict[str, str]:
         "timestamp": _convert_datetime_to_string(datetime.utcnow()),
         "dual_mode_ready": True,
         "current_mode": SettingsRepository.get_research_agent_mode()
-    } 
+    }

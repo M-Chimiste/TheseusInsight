@@ -26,7 +26,7 @@ from ..data_access import (
     ProfileInterestsRepository,
     ProfilePaperInterestsRepository, ProfileInterestMetricsRepository
 )
-from LLMFactory.providers import SentenceTransformerInference
+from ..inference import SentenceTransformerInference, create_embedding_model, embed_query
 
 logger = logging.getLogger(__name__)
 
@@ -124,10 +124,7 @@ class ProfileInterestProcessor:
         if not embedding_config:
             raise ValueError("Embedding model config not found")
 
-        self.embedding_model = SentenceTransformerInference(
-            embedding_config['model_name'],
-            remote_code=embedding_config.get('trust_remote_code', False)
-        )
+        self.embedding_model = create_embedding_model(embedding_config)
 
         if self.verbose:
             logger.info(f"Loaded embedding model: {embedding_config['model_name']}")
@@ -169,12 +166,12 @@ class ProfileInterestProcessor:
                                 f"Processing interest {i+1}/{len(interests)}")
 
             # Check if already embedded
-            if interest.get('embedding') is not None:
+            if interest.get('embedding') is not None and interest.get('embedding_model') == model_name:
                 embedded_interests.append(interest)
                 continue
 
             # Generate embedding
-            embedding = embedding_model.invoke(interest['interest_text'], to_list=True)
+            embedding = embed_query(embedding_model, interest['interest_text'], to_list=True)
             embedding_list = embedding if isinstance(embedding, list) else embedding.tolist()
 
             # Update in database
@@ -449,6 +446,8 @@ class ProfileInterestProcessor:
                 end_date=end_date,
                 limit=None
             )
+            model_name = self._load_embedding_model().model_name
+            papers = [paper for paper in papers if paper.get('embedding_model') == model_name]
             results['papers_processed'] = len(papers)
 
             if len(papers) < min_papers:

@@ -5,6 +5,7 @@ This module implements efficient batching and I/O overlap to ensure the
 embedding model is never idle waiting for data.
 """
 
+from theseus_insight.inference import embed_query, embed_documents
 import time
 import queue
 import threading
@@ -109,6 +110,8 @@ class OptimizedEmbeddingPipeline:
             from ..services import StreamingEmbeddingService, EmbeddingServiceConfig
             
             config = EmbeddingServiceConfig(
+                model_name=self.embedding_model.model_name,
+                model_config=getattr(self.embedding_model, 'config', None),
                 chunk_size=10000,
                 gpu_batch_size=self.batch_size,
                 auto_tune_batch_size=False,  # Use provided batch size
@@ -118,6 +121,7 @@ class OptimizedEmbeddingPipeline:
             )
             
             service = StreamingEmbeddingService(config)
+            service.embedding_model = self.embedding_model
             
             import asyncio
             stats = asyncio.run(service.embed_all_missing_papers())
@@ -149,7 +153,7 @@ class OptimizedEmbeddingPipeline:
         if research_interests:
             if verbose:
                 print("🎯 Embedding research interests...")
-            research_embedding = self.embedding_model.invoke(research_interests)
+            research_embedding = embed_query(self.embedding_model, research_interests)
             if hasattr(research_embedding, 'cpu'):
                 research_embedding = research_embedding.cpu().numpy()
         
@@ -206,8 +210,8 @@ class OptimizedEmbeddingPipeline:
                 
                 try:
                     # Generate embeddings (this is the GPU-bound operation)
-                    embeddings = self.embedding_model.invoke(
-                        abstracts,
+                    embeddings = embed_documents(
+                        self.embedding_model, abstracts, titles=[paper.get('title') for paper in batch_papers],
                         batch_size=min(len(abstracts), 256),  # Sub-batch if needed
                         show_progress_bar=False,
                         convert_to_numpy=True
@@ -337,7 +341,7 @@ class OptimizedEmbeddingPipeline:
                             
                             PaperRepository.update_embedding(
                                 result['paper_id'],
-                                embedding_list
+                                embedding_list, embedding_model=self.embedding_model.model_name
                             )
                             stats['papers_processed'] += 1
                         except Exception as e:
@@ -374,7 +378,7 @@ class OptimizedEmbeddingPipeline:
                 updates.append((result['paper_id'], embedding_list))
             
             # Get model name from the embedding model
-            model_name = getattr(self.embedding_model, 'model_name', 'Alibaba-NLP/gte-large-en-v1.5')
+            model_name = self.embedding_model.model_name
             
             # Use a more efficient bulk update
             PaperRepository.bulk_update_embeddings(updates, embedding_model=model_name)
@@ -384,7 +388,7 @@ class OptimizedEmbeddingPipeline:
             for result in results:
                 try:
                     embedding_list = result['embedding'].tolist() if hasattr(result['embedding'], 'tolist') else list(result['embedding'])
-                    PaperRepository.update_embedding(result['paper_id'], embedding_list)
+                    PaperRepository.update_embedding(result['paper_id'], embedding_list, embedding_model=self.embedding_model.model_name)
                 except Exception as e:
                     print(f"\n❌ Error updating paper {result['paper_id']}: {e}")
     

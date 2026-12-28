@@ -54,19 +54,16 @@ async def _ensure_embeddings_for_range(date_from: Optional[str], date_to: Option
     
     # Get embedding model config from settings
     from ..data_access import SettingsRepository
-    import json
-    
+    from ..services import StreamingEmbeddingService, EmbeddingServiceConfig
     orchestration_config = SettingsRepository.get_orchestration_config()
-    embedding_config = orchestration_config.get('embedding_model', {})
+    embedding_config = orchestration_config.get('embedding_model') or {}
     
-    model_name = embedding_config.get('model_name', 'Alibaba-NLP/gte-large-en-v1.5')
-    trust_remote_code = embedding_config.get('trust_remote_code', True)
+    model_name = embedding_config.get('model_name') or EmbeddingServiceConfig.model_name
+    trust_remote_code = embedding_config.get('trust_remote_code', EmbeddingServiceConfig.trust_remote_code)
     
     logger.info(f"📋 Using embedding model from settings: {model_name}")
-    
-    # Use streaming service for memory-efficient processing
-    from ..services import StreamingEmbeddingService, EmbeddingServiceConfig
-    
+
+
     performance_config = SettingsRepository.get_performance_config()
     auto_tune = performance_config.get('auto_tune_batch_size', True)
 
@@ -79,6 +76,7 @@ async def _ensure_embeddings_for_range(date_from: Optional[str], date_to: Option
         # chunk_size uses default (5000) for Metal GPU compatibility
         # gpu_batch_size is auto-tuned unless disabled in the performance config
         model_name=model_name,
+        model_config=embedding_config,
         trust_remote_code=trust_remote_code,
         auto_tune_batch_size=auto_tune,
         db_flush_interval=1000,

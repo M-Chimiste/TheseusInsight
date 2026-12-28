@@ -17,7 +17,7 @@ from uuid import UUID
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..', '..'))
 
 from theseus_insight.data_access import PaperRepository, SettingsRepository
-from theseus_insight.inference import SentenceTransformerInference
+from theseus_insight.inference import create_embedding_model, embed_document, embed_documents
 from theseus_insight.data_processing.optimized_embeddings import OptimizedEmbeddingPipeline, optimize_embedding_batch_size
 from theseus_insight.data_processing.checkpoint_manager import CheckpointManager
 
@@ -45,6 +45,7 @@ async def backfill_embeddings(
     if verbose:
         print("Connecting to database using repository pattern...")
     
+    embedding_model_config = {}
     # Get embedding model configuration
     if embedding_model_name is None:
         if verbose:
@@ -95,11 +96,8 @@ async def backfill_embeddings(
         if verbose:
             print(f"💻 Using CPU for embeddings")
     
-    embedding_model = SentenceTransformerInference(
-        embedding_model_name, 
-        remote_code=trust_remote_code,
-        device=device
-    )
+    embedding_model = create_embedding_model({**embedding_model_config, "model_name": embedding_model_name,
+                                              "trust_remote_code": trust_remote_code, "device": device})
     
     # Use optimized pipeline if requested
     if use_optimized_pipeline:
@@ -154,7 +152,7 @@ async def backfill_embeddings(
         for paper in tqdm(papers_without_embeddings, desc="Processing papers", disable=not verbose):
             try:
                 # Generate embedding for the paper's abstract
-                embedding = embedding_model.invoke(paper['abstract'])
+                embedding = embed_document(embedding_model, paper['abstract'], paper.get('title'))
                 
                 # Convert to list if needed
                 if hasattr(embedding, 'tolist'):
@@ -163,7 +161,7 @@ async def backfill_embeddings(
                     embedding = list(embedding)
                 
                 # Update the paper with the new embedding
-                PaperRepository.update_embedding(paper['id'], embedding)
+                PaperRepository.update_embedding(paper['id'], embedding, embedding_model=embedding_model_name)
                 processed_count += 1
                 
             except Exception as e:
@@ -184,8 +182,8 @@ async def backfill_embeddings(
             if verbose:
                 print(f"🧠 Generating embeddings for {len(abstracts)} papers...")
             
-            all_embeddings = embedding_model.invoke(
-                abstracts,
+            all_embeddings = embed_documents(
+                embedding_model, abstracts, titles=[paper.get('title') for paper in papers_without_embeddings],
                 batch_size=batch_size,
                 show_progress_bar=verbose
             )
@@ -208,7 +206,7 @@ async def backfill_embeddings(
                         embedding = list(embedding)
                     
                     # Update the paper with the new embedding
-                    PaperRepository.update_embedding(paper['id'], embedding)
+                    PaperRepository.update_embedding(paper['id'], embedding, embedding_model=embedding_model_name)
                     processed_count += 1
                     
                 except Exception as e:
@@ -225,14 +223,14 @@ async def backfill_embeddings(
             # Fall back to individual processing
             for paper in tqdm(papers_without_embeddings, desc="Processing individually", disable=not verbose):
                 try:
-                    embedding = embedding_model.invoke(paper['abstract'])
+                    embedding = embed_document(embedding_model, paper['abstract'], paper.get('title'))
                     
                     if hasattr(embedding, 'tolist'):
                         embedding = embedding.tolist()
                     elif not isinstance(embedding, list):
                         embedding = list(embedding)
                     
-                    PaperRepository.update_embedding(paper['id'], embedding)
+                    PaperRepository.update_embedding(paper['id'], embedding, embedding_model=embedding_model_name)
                     processed_count += 1
                     
                 except Exception as e2:

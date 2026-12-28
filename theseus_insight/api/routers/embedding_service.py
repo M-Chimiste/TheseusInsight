@@ -9,6 +9,7 @@ from typing import List, Dict, Any
 from uuid import UUID
 
 from ...services import StreamingEmbeddingService, EmbeddingServiceConfig
+from ...data_access import SettingsRepository
 
 from ..models import MessageResponse, CleanupHungJobsResponse
 
@@ -67,7 +68,8 @@ async def resume_embedding_job(job_id: UUID) -> Dict[str, Any]:
         Job statistics after resumption
     """
     try:
-        config = EmbeddingServiceConfig()
+        active = SettingsRepository.get_orchestration_config().get('embedding_model') or {}
+        config = EmbeddingServiceConfig(model_name=active.get('model_name') or EmbeddingServiceConfig.model_name, model_config=active)
         service = StreamingEmbeddingService(config)
         stats = await service.resume_from_checkpoint(job_id)
         return stats
@@ -113,5 +115,4 @@ async def cleanup_hung_jobs() -> Dict[str, Any]:
         }
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Failed to cleanup hung jobs: {str(e)}")
-
 

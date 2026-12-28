@@ -134,6 +134,31 @@ def test_worker_timeout_terminates_child(tmp_path, monkeypatch):
     assert processes[0].poll() is not None
 
 
+async def test_streaming_backfill_does_not_skip_shrinking_pending_rows(native_model, tmp_path, monkeypatch):
+    from theseus_insight.services.embedding_service import StreamingEmbeddingService, EmbeddingServiceConfig, PaperRepository
+    model, fake = native_model
+    pending = [{'id': i, 'title': f'Title {i}', 'abstract': f'Abstract {i}'} for i in range(1, 6)]
+    written = []
+    monkeypatch.setattr(PaperRepository, 'count_papers_missing_embeddings_in_date_range', lambda **kwargs: len(pending))
+    def fetch(**kwargs):
+        assert kwargs['offset'] == 0
+        return pending[:kwargs['limit']]
+    def write(rows, embedding_model):
+        assert embedding_model == embeddings.GEMMA_MODEL
+        ids = {row[0] for row in rows}
+        written.extend(row[0] for row in rows)
+        pending[:] = [row for row in pending if row['id'] not in ids]
+    monkeypatch.setattr(PaperRepository, 'get_papers_missing_embeddings_in_date_range_paginated', fetch)
+    monkeypatch.setattr(PaperRepository, 'bulk_update_embeddings', write)
+    service = StreamingEmbeddingService(EmbeddingServiceConfig(model_name=embeddings.GEMMA_MODEL, chunk_size=2, gpu_batch_size=2,
+        db_flush_interval=1000, checkpoint_dir=str(tmp_path), auto_tune_batch_size=False))
+    service.embedding_model = model
+    service._load_embedding_model = lambda: model
+    stats = await service.embed_all_missing_papers()
+    assert stats['papers_embedded'] == 5 and written == [1, 2, 3, 4, 5] and not pending
+    assert fake.inputs == [f'title: Title {i} | text: Abstract {i}' for i in range(1, 6)]
+
+
 def test_embedding_settings_preserve_revision_and_reject_float16():
     from theseus_insight.api.models import EmbeddingModelConfig
     config = EmbeddingModelConfig(**embeddings.GEMMA_CONFIG)
@@ -156,3 +181,24 @@ def test_legacy_providers_keep_their_own_input_format_and_host(monkeypatch):
     model.invoke.assert_called_once_with('query')
     embeddings.embed_documents(selected, ['abstract'], ['title'])
     model.invoke.assert_called_with(['abstract'])
+
+
+async def test_resume_checks_revision_before_loading_and_clears_done_checkpoint(tmp_path, monkeypatch):
+    from uuid import uuid4
+    from theseus_insight.services.embedding_service import EmbeddingServiceConfig, StreamingEmbeddingService, PaperRepository
+    job_id = uuid4()
+    config = EmbeddingServiceConfig(model_name=embeddings.GEMMA_MODEL, checkpoint_dir=str(tmp_path),
+                                    model_config={**embeddings.GEMMA_CONFIG, 'revision': 'a' * 40}, verbose=False)
+    service = StreamingEmbeddingService(config)
+    service.checkpoint_manager.save(job_id, 'embed_date_range',
+        {'model_name': embeddings.GEMMA_MODEL, 'model_config': embeddings.GEMMA_CONFIG},
+        {'offset': 5, 'processed_papers': 5, 'total_papers': 5}, {})
+    monkeypatch.setattr(service, '_load_embedding_model', lambda: pytest.fail('unnecessary model load'))
+    monkeypatch.setattr(PaperRepository, 'count_papers_missing_embeddings_in_date_range', lambda **kwargs: 0)
+    with pytest.raises(ValueError, match='configuration changed'):
+        await service.resume_from_checkpoint(job_id)
+    assert service.checkpoint_manager.load(job_id) is not None
+    config.model_config = {'model_name': embeddings.GEMMA_MODEL, 'revision': None, 'device': 'cpu'}
+    result = await service.resume_from_checkpoint(job_id)
+    assert result['papers_embedded'] == result['total_papers'] == 5
+    assert service.checkpoint_manager.load(job_id) is None

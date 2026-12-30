@@ -5,8 +5,10 @@ Evaluates gathered sources for quality, relevance, and sufficiency
 to determine if the evidence is adequate for generating a comprehensive answer.
 """
 
+import json
 import logging
-from typing import Dict, Any, List
+import re
+from typing import Dict, Any, List, Optional
 
 from ..state import OverallState, Message
 from ..prompts import evidence_selector_prompt
@@ -234,44 +236,20 @@ class EvidenceSelectorNode:
             messages = [{"role": "user", "content": prompt}]
             system_prompt = "You are a research assistant that evaluates evidence quality and sufficiency."
             
-            # Try structured output first if supported
-            structured_response = None
+            llm_sufficient = None
             if supports_structured_output(self.model_client.provider):
                 try:
                     response = self.model_client.invoke(
-                        messages, 
-                        system_prompt, 
-                        schema=EvidenceSelectionResponse
+                        messages, system_prompt, schema=EvidenceSelectionResponse
                     )
-                    # Parse structured response if it's JSON
-                    if isinstance(response, str):
-                        structured_response = StructuredParsingHelper.parse_with_fallback(
-                            response, EvidenceSelectionResponse, self.logger
-                        )
-                    else:
-                        # Response is already structured
-                        structured_response = response
+                    llm_sufficient = self._structured_verdict(response)
                 except Exception as e:
                     self.logger.warning(f"Structured output failed, falling back to text parsing: {e}")
-            
-            # Fallback to regular response if structured failed
-            if structured_response is None:
+
+            if llm_sufficient is None:
                 response = self.model_client.invoke(messages, system_prompt)
-                structured_response = StructuredParsingHelper.parse_with_fallback(
-                    response, EvidenceSelectionResponse, self.logger
-                )
-            
-            # Extract sufficiency assessment from structured response or fallback to manual parsing
-            llm_sufficient = False
-            if structured_response and isinstance(structured_response, EvidenceSelectionResponse):
-                llm_sufficient = structured_response.sufficiency_assessment.is_sufficient
-                self.logger.info(f"Structured evidence assessment successful: {structured_response.selection_summary}")
-            else:
-                # Fallback to manual parsing
-                self.logger.warning("Using fallback parsing for evidence selection")
-                response = self.model_client.invoke(messages, system_prompt) if 'response' not in locals() else response
                 llm_sufficient = self._parse_sufficiency_response(response)
-            
+
             # ENHANCED HEURISTIC CHECKS - More conservative approach
             # Basic requirements: minimum sources AND evidence pieces
             basic_requirements = (
@@ -373,7 +351,7 @@ class EvidenceSelectorNode:
                 'evidence_count': len(evidence_pieces),
                 'total_sources': total_sources,
                 'minimum_evidence_safeguard': minimum_evidence_safeguard,
-                'reasoning': response if 'response' in locals() else "Structured response used"
+                'reasoning': response
             }
             
         except Exception as e:
@@ -394,42 +372,48 @@ class EvidenceSelectorNode:
                 'reasoning': f"Fallback assessment due to error: {str(e)}"
             }
     
-    def _parse_sufficiency_response(self, response_content: str) -> bool:
-        """
-        Parse LLM response to determine sufficiency.
-        
-        Args:
-            response_content: Raw LLM response
-            
-        Returns:
-            Boolean indicating sufficiency
-        """
-        response_lower = response_content.lower()
-        
-        # Look for explicit sufficiency indicators
-        sufficient_indicators = [
-            'sufficient', 'adequate', 'enough', 'comprehensive',
-            'complete', 'satisfactory', 'yes'
-        ]
-        
-        insufficient_indicators = [
-            'insufficient', 'inadequate', 'not enough', 'incomplete',
-            'lacking', 'limited', 'no', 'more needed'
-        ]
-        
-        # Count indicators
-        sufficient_count = sum(1 for indicator in sufficient_indicators if indicator in response_lower)
-        insufficient_count = sum(1 for indicator in insufficient_indicators if indicator in response_lower)
-        
-        # Determine sufficiency based on indicator balance
-        if sufficient_count > insufficient_count:
-            return True
-        elif insufficient_count > sufficient_count:
+    def _structured_verdict(self, response: Any) -> Optional[bool]:
+        """Read the verdict even when the model omits scores or a summary."""
+        if isinstance(response, EvidenceSelectionResponse):
+            return response.sufficiency_assessment.is_sufficient
+        if isinstance(response, str):
+            start, end = response.find("{"), response.rfind("}")
+            if start < 0 or end <= start:
+                return None
+            try:
+                response = json.loads(response[start:end + 1])
+            except json.JSONDecodeError:
+                repaired = StructuredParsingHelper.parse_with_fallback(
+                    response, EvidenceSelectionResponse, self.logger
+                )
+                return repaired.sufficiency_assessment.is_sufficient if repaired else None
+
+        if isinstance(response, dict):
+            assessment = response.get("sufficiency_assessment")
+            if isinstance(assessment, dict):
+                verdict = assessment.get("is_sufficient")
+                if isinstance(verdict, bool):
+                    return verdict
+        return None
+
+    def _parse_sufficiency_response(self, response_content: Any) -> bool:
+        verdict = self._structured_verdict(response_content)
+        if verdict is not None:
+            return verdict
+        if not isinstance(response_content, str):
             return False
-        else:
-            # Tie or no clear indicators - default to insufficient for safety
-            return False
-    
+
+        text = response_content.strip().lower()
+        # In "Sufficient evidence: No.", the verdict follows the label.
+        if re.match(r"sufficient evidence\s*:", text):
+            text = text.split(":", 1)[1].strip()
+        return bool(re.match(
+            r"(?:yes|true|no (?:more|further) evidence (?:is )?(?:needed|required)"
+            r"|(?:the evidence is )?(?:sufficient|adequate|enough)"
+            r"(?: evidence| knowledge| data)?(?: to answer\b[^.!?]*)?)\s*(?:[.,!]|$)",
+            text,
+        ))
+
     def _create_selection_summary(
         self,
         sources_gathered: List[Dict[str, Any]],

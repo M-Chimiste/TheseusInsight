@@ -1,10 +1,16 @@
 # Theseus Insight Project Status
 
-## Last Updated: December 28, 2026
+## Last Updated: December 29, 2026
 
 ---
 
 ## Recent Changes
+
+### Research agent evidence verdicts (2026-12-29)
+
+An incomplete assessment triggered a second model call that could reverse the first verdict. The selector now keeps an explicit boolean even when the model omits the coverage score. It reads the answer after a "Sufficient evidence:" label and accepts "The evidence is sufficient to answer the question."
+
+The regression tests in tests/unit/test_evidence_selector.py check the verdict and the number of model calls. On the next live run, check how often providers omit the verdict and need a second call.
 
 ### Astra integration review (2026-12-28)
 

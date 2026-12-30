@@ -1,0 +1,5 @@
+# Install in a separate virtualenv: the app pins Transformers 5.8.1 for Docling/MPS.
+# The Gemma processor imports vision utilities even for text-only inference.
+sentence-transformers[image]==6.1.0
+transformers==5.19.0
+Pillow>=10,<13

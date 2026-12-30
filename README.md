@@ -48,7 +48,7 @@ The system introduces the **Mind-Map Explorer**, an interactive visualization sy
    cd TheseusInsight
    ```
 
-2. **Create a `.env` file** with your API keys (see [Environment Variables](#environment-variables)):
+2. **Create a `.env` file** with separate random values for `APP_AUTH_TOKEN` and `APP_SECRET_KEY`. Add the [provider keys](#environment-variables) you use. Keep the encryption key when upgrading an existing deployment. See [credential migration](docs/reliability.md) before upgrading older installations.
    ```bash
    OPENAI_API_KEY=your_key_here
    ANTHROPIC_API_KEY=your_key_here
@@ -60,7 +60,7 @@ The system introduces the **Mind-Map Explorer**, an interactive visualization sy
    ```bash
    docker compose up --build
    ```
-   The API and built React frontend will be available on <http://localhost:8000>.
+   Open <http://localhost:8000>. When prompted, use `theseus` as the username and the value of `APP_AUTH_TOKEN` as the password.
 
 > **📋 Note:** Theseus Insight requires PostgreSQL with pgvector. SQLite is no longer supported. For local PostgreSQL installations (without Docker), see [Database Setup](#database-setup).
 
@@ -175,6 +175,7 @@ Theseus Insight leverages **[LLMFactory](https://github.com/M-Chimiste/LLMFactor
 - **Custom OpenAI-Compatible** - Any OpenAI-compatible API endpoint
 
 **Embedding Models:**
+- **EmbeddingGemma 2** - Optional 768-dimensional model with separate prompts for search queries and papers. See [setting up EmbeddingGemma 2](docs/reliability.md#optional-embeddinggemma-2) before selecting it.
 - **Sentence Transformers** - HuggingFace embedding models with GPU acceleration
 - **Ollama Embeddings** - Local embedding generation via Ollama
 
@@ -226,9 +227,9 @@ LMSTUDIO_DISABLE_THINKING=true
 - You can tune this with `SMTP_DNS_FALLBACK_ENABLED`, `SMTP_DNS_NAMESERVERS`, `SMTP_DNS_TIMEOUT_SEC`, and `SMTP_CONNECT_TIMEOUT_SEC`.
 
 **Gmail API Delivery Fallback:**
-- Newsletter email delivery now tries Gmail SMTP first, then falls back to the Gmail API over HTTPS if SMTP fails.
+- Newsletter email delivery tries Gmail SMTP first, then falls back to the Gmail API over HTTPS if SMTP fails before submission starts. An uncertain submission outcome suppresses automatic fallback to avoid duplicate delivery.
 - The Gmail API fallback requires a saved OAuth token file with the `gmail.send` scope.
-- Use `scripts/send_test_email.py --send --authorize` once to create the token file locally.
+- Supply an existing valid OAuth token through `GMAIL_TOKEN_FILE`; this checkout does not include the previously documented `scripts/send_test_email.py` authorization helper.
 - The token file defaults to `gmail_token.json`, and the Gmail API request timeout defaults to `30` seconds.
 
 **Newsletter Intro Timeout:**
@@ -480,6 +481,7 @@ Create a `.env` file in the project root containing keys and settings:
 | `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_SESSION_TOKEN`, `REGION_NAME` | Credentials for Amazon Polly TTS |
 | `PRODUCTION_FRONTEND_URL` | Allowed origin for CORS when deploying the frontend |
 | `RUNNING_IN_DOCKER` | Set to `true` in Docker images for correct static file paths |
+| `APP_AUTH_TOKEN` | Browser and API password for Docker or remote access |
 | `APP_SECRET_KEY` | Secret used to encrypt API credentials stored in the database |
 
 ### PostgreSQL Connection Examples
@@ -516,7 +518,7 @@ If you prefer to install manually or the automated scripts don't work for your e
    source venv/bin/activate  # On Windows: venv\Scripts\activate.bat
    
    # Install dependencies
-   pip install -r requirements.txt
+   pip install -r requirements.lock
    ```
 
 2. **Install and build frontend**
@@ -959,3 +961,9 @@ For detailed documentation and advanced usage examples, see [docs/db_migration_R
 - [FastAPI](https://fastapi.tiangolo.com/), [Pydantic](https://pydantic-docs.helpmanual.io/), PostgreSQL with [pgvector](https://github.com/pgvector/pgvector) for backend processing.
 
 Theseus Insight is maintained by [M. Chimiste](https://github.com/M-Chimiste) & contributors.
+
+## Reliability and local verification
+
+See [the reliability guide](docs/reliability.md) for locked installation, the local quality gate, credential migration, authenticated access, job recovery, diagnostics, and search/evaluation commands. No GitHub workflows are required.
+
+See [newsletter quality](docs/newsletter-quality.md) for local-model evidence extraction, editorial selection, source checks, and draft-only evaluation that never sends email. The layout uses a full-issue prose summary, numbered paper titles, three narrative paragraphs per paper, and one Read paper link. Detailed evidence and citations remain in the saved artifact, with no field labels or source appendix in the email. The guide also covers HTML previews, email-link compatibility, real-paper test findings, and the distinction between draft generation and sending.

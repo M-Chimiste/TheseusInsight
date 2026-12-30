@@ -5,6 +5,7 @@ This module implements optimizations for sequential LLM calls since
 Ollama cannot be parallelized on local compute.
 """
 
+from theseus_insight.inference import embed_query
 import json
 import time
 import hashlib
@@ -217,7 +218,7 @@ class OptimizedOllamaScorer:
             print("🔍 Pre-filtering papers using embeddings...")
         
         # Get research interests embedding
-        research_embedding = self.embedding_model.invoke(research_interests)
+        research_embedding = embed_query(self.embedding_model, research_interests)
         if hasattr(research_embedding, 'cpu'):
             research_embedding = research_embedding.cpu().numpy()
         
@@ -231,6 +232,10 @@ class OptimizedOllamaScorer:
             
             # Parse and convert embedding to numpy array
             # Handle different storage formats: string (from pgvector), list, or already numpy
+            if paper.get('embedding_model') != getattr(self.embedding_model, 'model_name', None):
+                # A mismatched vector cannot reject a paper before LLM scoring.
+                filtered_papers.append(paper)
+                continue
             raw_embedding = paper['embedding']
             try:
                 if isinstance(raw_embedding, str):

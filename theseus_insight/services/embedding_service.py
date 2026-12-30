@@ -17,7 +17,8 @@ from uuid import UUID, uuid4
 import torch
 
 from ..data_access.papers import PaperRepository
-from ..inference import SentenceTransformerInference
+from ..inference import create_embedding_model, embed_documents
+from ..inference.embeddings import DEFAULT_EMBEDDING_CONFIG, GEMMA_CONFIG, GEMMA_MODEL
 from ..db import get_cursor
 
 
@@ -44,9 +45,10 @@ class EmbeddingServiceConfig:
     verbose: bool = True
     
     # Model
-    model_name: str = "Alibaba-NLP/gte-large-en-v1.5"
+    model_name: str = DEFAULT_EMBEDDING_CONFIG["model_name"]
     device: str = "auto"  # "cuda", "mps", "cpu", or "auto"
-    trust_remote_code: bool = True
+    trust_remote_code: bool = DEFAULT_EMBEDDING_CONFIG["trust_remote_code"]
+    model_config: Optional[Dict[str, Any]] = None
     
     # Checkpoint settings
     checkpoint_dir: str = "data/checkpoints/embeddings"
@@ -177,6 +179,13 @@ class StreamingEmbeddingService:
         self.embedding_model = None
         self._optimal_batch_size = None
     
+    def _checkpoint_config(self, config):
+        """Compare settings that determine the embedding space, ignoring UI-only fields."""
+        if self.config.model_name != GEMMA_MODEL:
+            return {k: v for k, v in (config or {}).items() if v is not None}
+        return {key: (config or {}).get(key) or GEMMA_CONFIG[key]
+                for key in ("revision", "max_seq_length", "dtype")}
+
     def _get_device(self) -> str:
         """Determine optimal device for embedding model."""
         if self.config.device != "auto":
@@ -198,28 +207,28 @@ class StreamingEmbeddingService:
             if self.config.verbose:
                 logger.info(f"Loading embedding model: {self.config.model_name} on {device}")
             
-            self.embedding_model = SentenceTransformerInference(
-                self.config.model_name,
-                remote_code=self.config.trust_remote_code,
-                device=device
-            )
+            model_config = {"model_name": self.config.model_name, "trust_remote_code": self.config.trust_remote_code,
+                            "device": device, **(self.config.model_config or {})}
+            self.embedding_model = create_embedding_model(model_config)
             
             # Auto-tune batch size if enabled
             # For Metal GPU, use more conservative settings to avoid memory errors
-            if self.config.auto_tune_batch_size and device != "mps":
-                if self._optimal_batch_size is None:
-                    logger.info("🎯 Running GPU batch size auto-tuning (first run)...")
-                    self._optimal_batch_size = self._auto_tune_batch_size()
-                    logger.info(f"✅ Auto-tuned optimal batch size: {self._optimal_batch_size}")
-                else:
-                    logger.info(f"📌 Using cached optimal batch size: {self._optimal_batch_size}")
+            if self.config.model_name == GEMMA_MODEL:
+                self._optimal_batch_size = min(self.config.gpu_batch_size, 32)
+            elif not self.config.auto_tune_batch_size:
+                # Auto-tuning disabled: honor the configured batch size on any device
+                self._optimal_batch_size = self.config.gpu_batch_size
+                logger.info(f"📐 Auto-tuning disabled: using configured batch size: {self._optimal_batch_size}")
             elif device == "mps":
                 # Metal GPU: use fixed conservative batch size (auto-tuning can be unreliable)
                 self._optimal_batch_size = 256
                 logger.info(f"🍎 Metal GPU detected: using conservative batch size: {self._optimal_batch_size}")
+            elif self._optimal_batch_size is None:
+                logger.info("🎯 Running GPU batch size auto-tuning (first run)...")
+                self._optimal_batch_size = self._auto_tune_batch_size()
+                logger.info(f"✅ Auto-tuned optimal batch size: {self._optimal_batch_size}")
             else:
-                # Use configured default
-                self._optimal_batch_size = self.config.gpu_batch_size
+                logger.info(f"📌 Using cached optimal batch size: {self._optimal_batch_size}")
         
         return self.embedding_model
     
@@ -304,15 +313,18 @@ class StreamingEmbeddingService:
         job_id = job_id or uuid4()
         start_time = time.time()
         
-        # Load embedding model
-        self._load_embedding_model()
-        batch_size = self._optimal_batch_size or self.config.gpu_batch_size
-        
+        model_config = self._checkpoint_config(self.config.model_config)
+
         # Check for existing checkpoint
         checkpoint = self.checkpoint_manager.load(job_id)
         offset = 0
         
         if checkpoint:
+            if checkpoint['parameters'].get('model_name') != self.config.model_name:
+                raise ValueError('Embedding checkpoint uses a different model; start a new job.')
+            saved_config = checkpoint['parameters'].get('model_config')
+            if saved_config is not None and self._checkpoint_config(saved_config) != model_config:
+                raise ValueError('Embedding checkpoint configuration changed; start a new job.')
             offset = checkpoint['progress'].get('offset', 0)
             if self.config.verbose:
                 logger.info(f"🔄 Resuming from checkpoint at offset {offset}")
@@ -323,17 +335,26 @@ class StreamingEmbeddingService:
             end_date=end_date
         )
         
-        if total_papers == 0:
+        remaining_papers = total_papers
+        total_papers += offset
+        if remaining_papers == 0:
+            if checkpoint:
+                self.checkpoint_manager.delete(job_id)
+                if progress_callback and total_papers:
+                    progress_callback(offset, total_papers)
             if self.config.verbose:
                 logger.info("✅ No papers need embeddings")
             return {
-                "total_papers": 0,
-                "papers_embedded": 0,
+                "total_papers": total_papers,
+                "papers_embedded": offset,
+                "papers_processed": offset,
                 "papers_failed": 0,
                 "elapsed_seconds": 0,
                 "papers_per_second": 0
             }
         
+        self._load_embedding_model()
+        batch_size = self._optimal_batch_size or self.config.gpu_batch_size
         if self.config.verbose:
             logger.info(f"🧠 Embedding {total_papers} papers in date range {start_date} to {end_date}")
             logger.info(f"⚙️  Chunk size: {self.config.chunk_size}, GPU batch size: {batch_size}")
@@ -341,7 +362,7 @@ class StreamingEmbeddingService:
         # Statistics
         stats = {
             "total_papers": total_papers,
-            "papers_embedded": 0,
+            "papers_embedded": offset,
             "papers_failed": 0,
             "papers_processed": offset
         }
@@ -353,27 +374,26 @@ class StreamingEmbeddingService:
             parameters={
                 "start_date": start_date,
                 "end_date": end_date,
-                "model_name": self.config.model_name
+                "model_name": self.config.model_name,
+                "model_config": model_config
             },
             progress={
                 "total_papers": total_papers,
-                "processed_papers": 0,
-                "offset": 0
+                "processed_papers": offset,
+                "offset": offset
             },
             statistics=stats
         )
         logger.info(f"💾 Saved initial checkpoint for job {job_id}")
         
         # Process in chunks
-        db_buffer = []  # Buffer for bulk DB writes
-        
-        while offset < total_papers:
+        while True:
             # Fetch chunk from database (paginated)
             chunk = PaperRepository.get_papers_missing_embeddings_in_date_range_paginated(
                 start_date=start_date,
                 end_date=end_date,
                 limit=self.config.chunk_size,
-                offset=offset
+                offset=0
             )
             
             if not chunk:
@@ -387,37 +407,26 @@ class StreamingEmbeddingService:
             paper_ids = [p['id'] for p in chunk]
             
             try:
-                embeddings = self.embedding_model.invoke(
-                    abstracts,
+                embeddings = embed_documents(
+                    self.embedding_model, abstracts, titles=[paper['title'] for paper in chunk],
                     batch_size=batch_size,
                     show_progress_bar=False,
                     convert_to_numpy=True,
                     to_list=False
                 )
                 
-                # Prepare updates
-                for paper_id, embedding in zip(paper_ids, embeddings):
-                    try:
-                        vector = embedding.tolist() if hasattr(embedding, 'tolist') else list(embedding)
-                        db_buffer.append((paper_id, vector))
-                        stats['papers_embedded'] += 1
-                    except Exception as e:
-                        logger.error(f"Error preparing embedding for paper {paper_id}: {e}")
-                        stats['papers_failed'] += 1
-                
-                # Flush to database periodically
-                if len(db_buffer) >= self.config.db_flush_interval:
-                    PaperRepository.bulk_update_embeddings(
-                        db_buffer,
-                        embedding_model=self.config.model_name
-                    )
-                    if self.config.verbose:
-                        logger.info(f"💾 Flushed {len(db_buffer)} embeddings to DB")
-                    db_buffer = []
-                
+                if len(embeddings) != len(paper_ids):
+                    raise ValueError("Embedding count differs from the number of papers")
+                # The pending set shrinks on commit. Always write before fetching page zero again.
+                updates = [(paper_id, vector.tolist() if hasattr(vector, 'tolist') else list(vector))
+                           for paper_id, vector in zip(paper_ids, embeddings)]
+                PaperRepository.bulk_update_embeddings(updates, embedding_model=self.config.model_name)
+                stats['papers_embedded'] += len(updates)
+                del updates
             except Exception as e:
                 logger.error(f"Error processing chunk at offset {offset}: {e}")
                 stats['papers_failed'] += len(chunk)
+                raise
             
             # Update progress
             offset += len(chunk)
@@ -428,40 +437,31 @@ class StreamingEmbeddingService:
                 progress_callback(offset, total_papers)
             
             # Save checkpoint
-            if offset % self.config.checkpoint_interval == 0:
-                self.checkpoint_manager.save(
-                    job_id=job_id,
-                    operation="embed_date_range",
-                    parameters={
-                        "start_date": start_date,
-                        "end_date": end_date,
-                        "model_name": self.config.model_name
-                    },
-                    progress={
-                        "total_papers": total_papers,
-                        "processed_papers": offset,
-                        "offset": offset
-                    },
-                    statistics=stats
-                )
-            
+            self.checkpoint_manager.save(
+                job_id=job_id,
+                operation="embed_date_range",
+                parameters={
+                    "start_date": start_date,
+                    "end_date": end_date,
+                    "model_name": self.config.model_name,
+                    "model_config": model_config
+                },
+                progress={
+                    "total_papers": total_papers,
+                    "processed_papers": offset,
+                    "offset": offset
+                },
+                statistics=stats
+            )
+
             # Clear memory for next chunk
             del chunk, abstracts, embeddings
             gc.collect()
         
-        # Final flush of any remaining embeddings
-        if db_buffer:
-            PaperRepository.bulk_update_embeddings(
-                db_buffer,
-                embedding_model=self.config.model_name
-            )
-            if self.config.verbose:
-                logger.info(f"💾 Final flush: {len(db_buffer)} embeddings to DB")
-        
         # Calculate final statistics
         elapsed = time.time() - start_time
         stats['elapsed_seconds'] = elapsed
-        stats['papers_per_second'] = stats['papers_embedded'] / elapsed if elapsed > 0 else 0
+        stats['papers_per_second'] = remaining_papers / elapsed if elapsed > 0 else 0
         
         # Final progress callback
         if progress_callback:
@@ -568,5 +568,3 @@ class StreamingEmbeddingService:
             Job information dictionary or None if not found
         """
         return self.checkpoint_manager.load(job_id)
-
-

@@ -8,7 +8,7 @@ to determine if the evidence is adequate for generating a comprehensive answer.
 import json
 import logging
 import re
-from typing import Dict, Any, List
+from typing import Dict, Any, List, Optional
 
 from ..state import OverallState, Message
 from ..prompts import evidence_selector_prompt
@@ -236,44 +236,20 @@ class EvidenceSelectorNode:
             messages = [{"role": "user", "content": prompt}]
             system_prompt = "You are a research assistant that evaluates evidence quality and sufficiency."
             
-            # Try structured output first if supported
-            structured_response = None
+            llm_sufficient = None
             if supports_structured_output(self.model_client.provider):
                 try:
                     response = self.model_client.invoke(
-                        messages, 
-                        system_prompt, 
-                        schema=EvidenceSelectionResponse
+                        messages, system_prompt, schema=EvidenceSelectionResponse
                     )
-                    # Parse structured response if it's JSON
-                    if isinstance(response, str):
-                        structured_response = StructuredParsingHelper.parse_with_fallback(
-                            response, EvidenceSelectionResponse, self.logger
-                        )
-                    else:
-                        # Response is already structured
-                        structured_response = response
+                    llm_sufficient = self._structured_verdict(response)
                 except Exception as e:
                     self.logger.warning(f"Structured output failed, falling back to text parsing: {e}")
-            
-            # Fallback to regular response if structured failed
-            if structured_response is None:
+
+            if llm_sufficient is None:
                 response = self.model_client.invoke(messages, system_prompt)
-                structured_response = StructuredParsingHelper.parse_with_fallback(
-                    response, EvidenceSelectionResponse, self.logger
-                )
-            
-            # Extract sufficiency assessment from structured response or fallback to manual parsing
-            llm_sufficient = False
-            if structured_response and isinstance(structured_response, EvidenceSelectionResponse):
-                llm_sufficient = structured_response.sufficiency_assessment.is_sufficient
-                self.logger.info(f"Structured evidence assessment successful: {structured_response.selection_summary}")
-            else:
-                # Fallback to manual parsing
-                self.logger.warning("Using fallback parsing for evidence selection")
-                response = self.model_client.invoke(messages, system_prompt) if 'response' not in locals() else response
                 llm_sufficient = self._parse_sufficiency_response(response)
-            
+
             # ENHANCED HEURISTIC CHECKS - More conservative approach
             # Basic requirements: minimum sources AND evidence pieces
             basic_requirements = (
@@ -375,7 +351,7 @@ class EvidenceSelectorNode:
                 'evidence_count': len(evidence_pieces),
                 'total_sources': total_sources,
                 'minimum_evidence_safeguard': minimum_evidence_safeguard,
-                'reasoning': response if 'response' in locals() else "Structured response used"
+                'reasoning': response
             }
             
         except Exception as e:
@@ -396,24 +372,46 @@ class EvidenceSelectorNode:
                 'reasoning': f"Fallback assessment due to error: {str(e)}"
             }
     
-    def _parse_sufficiency_response(self, response_content: str) -> bool:
-        """Recover the verdict when the full evidence response fails validation."""
-        # A model may omit scores and still supply the requested boolean.
-        start, end = response_content.find("{"), response_content.rfind("}")
-        if start >= 0 and end > start:
+    def _structured_verdict(self, response: Any) -> Optional[bool]:
+        """Read the verdict even when the model omits scores or a summary."""
+        if isinstance(response, EvidenceSelectionResponse):
+            return response.sufficiency_assessment.is_sufficient
+        if isinstance(response, str):
+            start, end = response.find("{"), response.rfind("}")
+            if start < 0 or end <= start:
+                return None
             try:
-                data = json.loads(response_content[start:end + 1])
+                response = json.loads(response[start:end + 1])
             except json.JSONDecodeError:
-                return False
-            assessment = data.get("sufficiency_assessment")
-            return isinstance(assessment, dict) and assessment.get("is_sufficient") is True
+                repaired = StructuredParsingHelper.parse_with_fallback(
+                    response, EvidenceSelectionResponse, self.logger
+                )
+                return repaired.sufficiency_assessment.is_sufficient if repaired else None
 
-        # Match a verdict at the start of a plain-text reply.
+        if isinstance(response, dict):
+            assessment = response.get("sufficiency_assessment")
+            if isinstance(assessment, dict):
+                verdict = assessment.get("is_sufficient")
+                if isinstance(verdict, bool):
+                    return verdict
+        return None
+
+    def _parse_sufficiency_response(self, response_content: Any) -> bool:
+        verdict = self._structured_verdict(response_content)
+        if verdict is not None:
+            return verdict
+        if not isinstance(response_content, str):
+            return False
+
+        text = response_content.strip().lower()
+        # In "Sufficient evidence: No.", the verdict follows the label.
+        if re.match(r"sufficient evidence\s*:", text):
+            text = text.split(":", 1)[1].strip()
         return bool(re.match(
-            r"\s*(?:yes|(?:the evidence is )?(?:sufficient|adequate|enough)(?: \w+)?"
-            r"|no (?:more|further) evidence (?:is )?(?:needed|required))\s*(?:[.,!:]|$)",
-            response_content,
-            re.IGNORECASE,
+            r"(?:yes|true|no (?:more|further) evidence (?:is )?(?:needed|required)"
+            r"|(?:the evidence is )?(?:sufficient|adequate|enough)"
+            r"(?: evidence| knowledge| data)?(?: to answer\b[^.!?]*)?)\s*(?:[.,!]|$)",
+            text,
         ))
 
     def _create_selection_summary(

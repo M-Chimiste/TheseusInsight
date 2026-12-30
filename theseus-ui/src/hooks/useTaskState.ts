@@ -1,5 +1,6 @@
 import { useState, useEffect, useCallback } from 'react';
 import { taskApi } from '../services/api';
+import { NEWSLETTER_TASK_TYPES } from '../services/taskTypes';
 import { useWebSocket } from './useWebSocket';
 import type { TaskMetadata } from '../components/newsletter/types';
 
@@ -47,8 +48,10 @@ export const useTaskState = (taskType: 'newsletter' | 'podcast' | 'visualizer'):
     const checkForActiveTasks = async () => {
       try {
         setIsCheckingForActiveTasks(true);
-        // Check for both the base type and the custom type (e.g., 'newsletter' and 'custom_newsletter_run')
-        const taskTypesToCheck = [taskType, `custom_${taskType}_run`];
+        // Restore all newsletter entry points, including runs saved by older versions.
+        const taskTypesToCheck = taskType === 'newsletter'
+          ? NEWSLETTER_TASK_TYPES
+          : [taskType, `custom_${taskType}_run`];
 
         // Check active tasks first
         const activeResponse = await taskApi.getActiveTasks(taskTypesToCheck);
@@ -62,10 +65,7 @@ export const useTaskState = (taskType: 'newsletter' | 'podcast' | 'visualizer'):
 
         // Find the most recent active task for this type
         let activeTask = activeTasks.find((task: any) =>
-          task.type === taskType ||
-          task.type === `custom_${taskType}_run` ||
-          task.task_type === taskType ||
-          task.task_type === `custom_${taskType}_run`
+          taskTypesToCheck.includes(task.type) || taskTypesToCheck.includes(task.task_type)
         );
 
         // If no active task found, check sessionStorage for recent task info

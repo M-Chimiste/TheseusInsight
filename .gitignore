@@ -131,6 +131,7 @@ celerybeat.pid
 # Environments
 .env
 .venv
+.venv-gemma2/
 env/
 venv/
 ENV/
@@ -536,3 +537,5 @@ CLAUDE.md
 AGENTS.md
 *secret.json
 *token.json
+# Local verification cache
+.cache/

@@ -24,6 +24,28 @@ class EvidenceVerdictTests(unittest.TestCase):
         reply = '```json\n{"sufficiency_assessment": {"is_sufficient": true}}\n```'
         self.assertTrue(self.node._parse_sufficiency_response(reply))
 
+    def test_partial_structured_verdict_avoids_a_second_call(self):
+        self.client.provider = "openai"
+        for reply, expected in [
+            ('{"sufficiency_assessment": {"is_sufficient": false}}', False),
+            ('```json\n{"sufficiency_assessment": {"is_sufficient": true}}\n```', True),
+            ({"sufficiency_assessment": {"is_sufficient": False}}, False),
+        ]:
+            with self.subTest(reply=reply):
+                self.client.invoke.reset_mock()
+                self.client.invoke.return_value = reply
+                result = self.node._assess_sufficiency("Which regions?", ["A", "B"], 3)
+                self.assertIs(result["llm_assessment"], expected)
+                self.client.invoke.assert_called_once()
+
+    def test_missing_structured_verdict_retries_as_text(self):
+        self.client.provider = "openai"
+        self.client.invoke.side_effect = ['{"sufficiency_assessment": {}}', "Yes."]
+        result = self.node._assess_sufficiency("Which regions?", ["A", "B"], 3)
+        self.assertTrue(result["llm_assessment"])
+        self.assertEqual(self.client.invoke.call_count, 2)
+        self.assertNotIn("schema", self.client.invoke.call_args.kwargs)
+
     def test_invalid_assessment(self):
         for reply in [
             '{"sufficiency_assessment": {"is_sufficient": "false"}}',
@@ -36,9 +58,14 @@ class EvidenceVerdictTests(unittest.TestCase):
     def test_text_verdict(self):
         for reply, expected in [
             ("Sufficient knowledge.", True),
+            ("Enough data.", True),
             ("Yes, no gaps remain.", True),
             ("No more evidence is needed.", True),
             ("The evidence is sufficient.", True),
+            ("The evidence is sufficient to answer the question.", True),
+            ("Sufficient evidence: Yes.", True),
+            ("Sufficient evidence: No.", False),
+            ("Sufficient evidence: Not yet.", False),
             ("Not sufficient or adequate.", False),
             ("The evidence is insufficient.", False),
             ("No, the coverage is incomplete.", False),

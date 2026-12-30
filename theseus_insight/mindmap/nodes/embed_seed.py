@@ -9,7 +9,7 @@ import logging
 from typing import Dict, Any
 
 from ..state import MindMapState, Message
-from LLMFactory import LLMModelFactory
+from ...inference import create_embedding_model, embed_document
 from ...data_access import PaperRepository
 
 logger = logging.getLogger(__name__)
@@ -48,11 +48,12 @@ class EmbedSeedNode:
                 }
             
             seed_paper_id = seed_paper["id"]
+            embedding_config = state.get("embedding_model_config") or {}
             logger.info(f"Checking embedding for seed paper ID: {seed_paper_id}")
             
             # Check if paper already has embedding in database
             paper_data = PaperRepository.get_paper_by_id(seed_paper_id)
-            has_embedding = paper_data and paper_data.get('embedding') is not None
+            has_embedding = paper_data and paper_data.get('embedding') is not None and paper_data.get('embedding_model') == embedding_config.get('model_name')
             
             if has_embedding:
                 logger.info(f"Seed paper {seed_paper_id} already has embedding")
@@ -77,15 +78,10 @@ class EmbedSeedNode:
                 }
             
             # Create embedding model
-            model_type = embedding_config.get("provider", "sentence-transformer")
-            model_name = embedding_config.get("model_name", "Alibaba-NLP/gte-large-en-v1.5")
+            model_name = embedding_config["model_name"]
             
             try:
-                embedding_model = LLMModelFactory.create_model(
-                    model_type=model_type,
-                    model_name=model_name,
-                    **embedding_config
-                )
+                embedding_model = create_embedding_model(embedding_config)
             except Exception as e:
                 logger.error(f"Failed to create embedding model: {e}")
                 return {
@@ -94,17 +90,15 @@ class EmbedSeedNode:
                 }
             
             # Generate embedding from title and abstract
-            text_to_embed = f"{seed_paper['title']} {seed_paper['abstract']}"
-            
             try:
-                embedding = embedding_model.invoke(
-                    text_to_embed,
+                embedding = embed_document(
+                    embedding_model, seed_paper['abstract'], seed_paper.get('title'),
                     to_list=True,  # Convert to list for database storage
                     normalize=True  # Normalize for cosine similarity
                 )
                 
                 # Update paper in database with embedding
-                PaperRepository.update_paper_embedding(seed_paper_id, embedding)
+                PaperRepository.update_paper_embedding(seed_paper_id, embedding, embedding_model=model_name)
                 
                 logger.info(f"Successfully generated and saved embedding for seed paper {seed_paper_id}")
                 
@@ -147,4 +141,4 @@ def create_embed_seed_node() -> EmbedSeedNode:
     Returns:
         Configured EmbedSeedNode instance
     """
-    return EmbedSeedNode() 
+    return EmbedSeedNode()
